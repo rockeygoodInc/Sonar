@@ -3,6 +3,10 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#040911">
+<meta name="mobile-web-app-capable" content="yes">
+<link rel="manifest" href="./manifest.json">
+<link rel="icon" href="./icon.svg" type="image/svg+xml">
 <title>S26 Echolot — Akustisches 2D/3D Sonar</title>
 <style>
   :root {
@@ -192,7 +196,7 @@
 </header>
 
 <div id="secureWarn">
-  ⚠️ Unsicherer Kontext erkannt (kein HTTPS / localhost). Chrome blockiert hier Mikrofon &amp; Gyroskop. Starte die Datei über <b>HTTPS</b> (z.B. Netlify Drop / GitHub Pages) oder <b>http://localhost</b> – oder teste erst mit <b>Demo</b>.
+  ⚠️ Unsicherer Kontext erkannt (kein HTTPS / localhost). Chrome blockiert hier Mikrofon &amp; Gyroskop. Starte die Datei über <b>HTTPS</b> (z.B. GitHub Pages) oder <b>http://localhost</b> – oder teste erst mit <b>Demo</b>.
 </div>
 
 <main>
@@ -426,8 +430,8 @@
     calibRemaining: 0,
     calibAccum: null,
     calibCount: 0,
-    polarSweeps: [],        // { az, profile, time }
-    waterfall: [],          // array of Float32Array(NUM_BINS)
+    polarSweeps: [],
+    waterfall: [],
     // IMU
     imuAvailable: false,
     imuAlpha: 0, imuBeta: 0, imuGamma: 0,
@@ -548,12 +552,11 @@
     const sweepRate = (f1 - f0) / T;
     for (let i = 0; i < L; i++) {
       const t = i / fs;
-      const win = 0.5 * (1 - Math.cos((2 * Math.PI * i) / (L - 1))); // Hann window (-69 dB sidelobes @ 20cm!)
+      const win = 0.5 * (1 - Math.cos((2 * Math.PI * i) / (L - 1)));
       const phase = 2 * Math.PI * (f0 * t + 0.5 * sweepRate * t * t);
       chirp[i] = Math.sin(phase) * win;
     }
 
-    // FFT of reference template
     state.refSpecRe.fill(0);
     state.refSpecIm.fill(0);
     for (let i = 0; i < L; i++) state.refSpecRe[i] = chirp[i];
@@ -562,7 +565,6 @@
     state.kMin = Math.max(1, Math.floor(((f0 - 450) * FFT_N) / fs));
     state.kMax = Math.min(FFT_N / 2 - 1, Math.ceil(((f1 + 450) * FFT_N) / fs));
 
-    // Compute exact normalization factor using autocorrelation peak
     prodRe.fill(0); prodIm.fill(0);
     for (let k = state.kMin; k <= state.kMax; k++) {
       const sr = state.refSpecRe[k], si = state.refSpecIm[k];
@@ -576,7 +578,6 @@
     }
     state.refNorm = 1 / maxA;
 
-    // Build playable AudioBuffer if context exists
     if (state.audioCtx) {
       const buf = state.audioCtx.createBuffer(1, L, fs);
       buf.getChannelData(0).set(chirp);
@@ -598,7 +599,6 @@
     const windowStartAbs = state.totalWritten - FFT_N;
     if (windowStartAbs < 0) return;
 
-    // Copy ring buffer segment into fftRe
     let idx = (state.ringWriteIdx - FFT_N + RING_N) % RING_N;
     for (let i = 0; i < FFT_N; i++) {
       fftRe[i] = state.ring[idx];
@@ -609,7 +609,6 @@
 
     fft(fftRe, fftIm, false);
 
-    // Analytic bandpass matched filter (positive passband freqs only -> Hilbert envelope)
     prodRe.fill(0);
     prodIm.fill(0);
     const kMin = state.kMin, kMax = state.kMax;
@@ -627,24 +626,20 @@
       envBuf[i] = Math.hypot(prodRe[i], prodIm[i]) * norm;
     }
 
-    // Valid search zone (avoid wrap-around & ensure enough trailing samples for full echo range)
     const searchLo = state.chirpLen + 32;
     const searchHi = FFT_N - maxEchoSamples;
     if (searchHi <= searchLo + 64) return;
 
-    // Fast median noise estimate (128 strided samples)
     const stride = Math.floor((searchHi - searchLo) / 128);
     for (let i = 0; i < 128; i++) noiseSample[i] = envBuf[searchLo + i * stride];
     noiseSample.sort();
-    const noiseMed = Math.max(1e-7, noiseSample[56]); // ~44th percentile, robust against echoes
+    const noiseMed = Math.max(1e-7, noiseSample[56]);
     state.noiseMed = noiseMed;
 
-    // Enforce minimum gap from previous detected chirp
     const minGap = Math.floor(Math.max(0.09, cfg.pingMs * 0.00055) * fs);
     const eligibleLo = Math.max(searchLo, (state.lastDetectedAbs - windowStartAbs) + minGap);
     if (eligibleLo >= searchHi - 10) return;
 
-    // Global maximum in eligible range
     let gMax = 0;
     for (let i = eligibleLo; i < searchHi; i++) {
       if (envBuf[i] > gMax) gMax = envBuf[i];
@@ -659,7 +654,6 @@
       return;
     }
 
-    // Pick EARLIEST local maximum >= 35% of global max & >= 5× noise (locks onto direct path, not wall!)
     const earlyThr = Math.max(gMax * 0.35, noiseMed * 5.0);
     let peakIdx = -1;
     for (let i = eligibleLo + 1; i < searchHi - 1; i++) {
@@ -671,7 +665,6 @@
     }
     if (peakIdx < 0) return;
 
-    // Parabolic sub-sample refinement
     const y0 = envBuf[peakIdx - 1], y1 = envBuf[peakIdx], y2 = envBuf[peakIdx + 1];
     const denom = (y0 - 2 * y1 + y2);
     const frac = Math.abs(denom) > 1e-12 ? Math.max(-0.5, Math.min(0.5, 0.5 * (y0 - y2) / denom)) : 0;
@@ -682,7 +675,6 @@
     state.directAmp = y1;
     state.directSNRdb = snrDb;
 
-    // Max-pool envelope into NUM_BINS range bins (0..maxRange)
     const raw = state.rawProfile;
     const dr = cfg.maxRange / NUM_BINS;
     for (let b = 0; b < NUM_BINS; b++) {
@@ -702,7 +694,6 @@
   }
 
   function ingestRawProfile(raw, noiseFloor) {
-    // Handle baseline calibration accumulation
     if (state.calibRemaining > 0) {
       if (!state.calibAccum) {
         state.calibAccum = new Float32Array(NUM_BINS);
@@ -726,8 +717,6 @@
     const base = state.baseline;
     const minBin = Math.floor(cfg.minRange / dr);
 
-    // Apply baseline subtraction + deadzone cut + TVG
-    let sumClean = 0, cntClean = 0;
     const cleanVals = [];
     for (let i = 0; i < NUM_BINS; i++) {
       if (i < minBin) { clean[i] = 0; continue; }
@@ -737,10 +726,9 @@
       const tvg = Math.pow(Math.max(0.25, d), cfg.tvgExp);
       const out = val * tvg;
       clean[i] = out;
-      if (out > 0) { sumClean += out; cntClean++; cleanVals.push(out); }
+      if (out > 0) cleanVals.push(out);
     }
 
-    // Dynamic noise level after TVG (40th percentile of active region)
     let dynNoise = Math.max(1e-7, noiseFloor * 1.4);
     if (cleanVals.length > 12) {
       cleanVals.sort((a, b) => a - b);
@@ -748,7 +736,6 @@
     }
     const peakThr = dynNoise * cfg.threshold;
 
-    // Detect up to 4 distinct echo peaks (min separation ~0.18 m)
     const minSepBins = Math.max(2, Math.round(0.18 / dr));
     const candidates = [];
     for (let i = Math.max(minBin + 1, 2); i < NUM_BINS - 1; i++) {
@@ -768,9 +755,7 @@
     peaks.sort((a, b) => a.dist - b.dist);
     state.lastPeaks = peaks;
 
-    // One-point distance calibration (if armed)
     if (state.pendingRefDist !== null && peaks.length > 0) {
-      // Pick strongest peak
       const best = peaks.reduce((a, b) => (b.amp > a.amp ? b : a), peaks[0]);
       state.pendingRefSum += best.dist;
       state.pendingRefCount++;
@@ -784,14 +769,12 @@
       }
     }
 
-    // Store normalized profile copy for Waterfall & Polar Radar
     const normScale = Math.max(peakThr * 2.4, peaks.length ? Math.max(...peaks.map(p => p.amp)) : peakThr * 2.5);
     const row = new Float32Array(NUM_BINS);
     for (let i = 0; i < NUM_BINS; i++) {
       row[i] = Math.min(1, Math.max(0, (clean[i] - dynNoise * 1.1) / Math.max(1e-7, normScale - dynNoise * 1.1)));
     }
 
-    // Update current scan angles (autoSweep or IMU)
     updateDirectionVector();
 
     state.waterfall.unshift(row);
@@ -800,7 +783,6 @@
     state.polarSweeps.push({ az: state.azRad, profile: row, t: performance.now() });
     if (state.polarSweeps.length > 90) state.polarSweeps.shift();
 
-    // Update 3D Map (surface grid + multi-echo point cloud)
     if (peaks.length > 0) {
       const primary = peaks.reduce((a, b) => (b.amp > a.amp ? b : a), peaks[0]);
       const azDeg = state.azRad * (180 / Math.PI);
@@ -823,7 +805,6 @@
         }
       }
 
-      // Add up to top 3 peaks to point cloud
       const dir = state.dirWorld;
       const topPts = [...peaks].sort((a, b) => b.amp - a.amp).slice(0, 3);
       for (const p of topPts) {
@@ -906,7 +887,7 @@
   async function startLive() {
     stopAll();
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      showToast('Mikrofon-API fehlt (HTTPS/localhost nötig) — starte Demo!');
+      showToast('Mikrofon-API fehlt (HTTPS/localhost nötig) — nutze Demo!');
       return;
     }
     await requestIMUPermissionIfNeeded();
@@ -936,7 +917,6 @@
       const src = ctx.createMediaStreamSource(stream);
       if (!settings.channelCount && src.channelCount) state.micChannels = src.channelCount;
 
-      // Capture pipeline (AudioWorklet preferred, fallback ScriptProcessor)
       let usedWorklet = false;
       if (ctx.audioWorklet && window.Blob && window.URL) {
         try {
@@ -970,7 +950,6 @@
         state.pipelineType = 'ScriptProc';
       }
 
-      // Speaker output routing
       const merger = ctx.createChannelMerger(2);
       const txGain = ctx.createGain();
       txGain.gain.value = cfg.volume;
@@ -979,7 +958,6 @@
       state.merger = merger;
       state.txGain = txGain;
 
-      // Reset ring buffer
       state.ring.fill(0);
       state.ringWriteIdx = 0;
       state.totalWritten = 0;
@@ -1004,11 +982,10 @@
   }
 
   // =========================================================================
-  // 5. SIMULATION / DEMO MODE (uses real echo geometry & profile pipeline!)
+  // 5. SIMULATION / DEMO MODE
   // =========================================================================
   function simTick() {
     state.simT += 0.085;
-    // Sweep smoothly across a virtual room (walls + desk obstacle + corner)
     const az = Math.sin(state.simT * 0.55) * 1.15;
     const el = Math.sin(state.simT * 0.27) * 0.42;
     if (!state.useIMU || !state.imuAvailable) {
@@ -1022,20 +999,15 @@
 
     const dx = state.dirWorld[0], dy = state.dirWorld[1], dz = state.dirWorld[2];
     const hits = [];
-    // Front wall y = 2.4 m
     if (dy > 0.15) hits.push({ d: 2.4 / dy, a: 0.45 });
-    // Left wall x = -1.6 m
     if (dx < -0.15) hits.push({ d: -1.6 / dx, a: 0.38 });
-    // Right wall x = 1.9 m
     if (dx > 0.15) hits.push({ d: 1.9 / dx, a: 0.36 });
-    // Floating box / monitor obstacle near (0.45, 1.15, 0.05)
     const bx = 0.45, by = 1.15, bz = 0.05, r = 0.34;
     const proj = bx * dx + by * dy + bz * dz;
     if (proj > 0) {
       const dist2 = (bx - proj * dx) ** 2 + (by - proj * dy) ** 2 + (bz - proj * dz) ** 2;
       if (dist2 < r * r) hits.push({ d: Math.max(0.35, proj - Math.sqrt(r * r - dist2)), a: 0.85 });
     }
-    // Hand/lamp obstacle near (-0.55, 0.90, -0.10)
     const hx = -0.55, hy = 0.90, hz = -0.10, hr = 0.22;
     const hproj = hx * dx + hy * dy + hz * dz;
     if (hproj > 0) {
@@ -1048,7 +1020,6 @@
     for (let i = 0; i < NUM_BINS; i++) {
       const d = (i + 0.5) * dr;
       let val = 0.008 + Math.random() * 0.006;
-      // Direct-path bleed
       if (d < 0.25) val += 0.25 * Math.exp(-d * 18);
       for (const h of hits) {
         if (h.d > 0.2 && h.d < cfg.maxRange) {
@@ -1090,7 +1061,7 @@
   }
 
   // =========================================================================
-  // 6. IMU / ORIENTATION MATH (Exact W3C Rz(α)·Rx(β)·Ry(γ), gimbal-lock free!)
+  // 6. IMU / ORIENTATION MATH (W3C Rz(α)·Rx(β)·Ry(γ))
   // =========================================================================
   function getAxisLocalVector() {
     if (cfg.axis === 'back') return [0, 0, -1];
@@ -1106,15 +1077,12 @@
     const cb = Math.cos(b), sb = Math.sin(b);
     const cg = Math.cos(g), sg = Math.sin(g);
     const [vx, vy, vz] = getAxisLocalVector();
-    // Ry(g) * v
     const x1 = cg * vx + sg * vz;
     const y1 = vy;
     const z1 = -sg * vx + cg * vz;
-    // Rx(b) * v1
     const x2 = x1;
     const y2 = cb * y1 - sb * z1;
     const z2 = sb * y1 + cb * z1;
-    // Rz(a) * v2
     const wx = ca * x2 - sa * y2;
     const wy = sa * x2 + ca * y2;
     const wz = z2;
@@ -1134,9 +1102,7 @@
     }
     if (!state.useIMU || !state.imuAvailable) return;
     const w = computeWorldDir(state.imuAlpha, state.imuBeta, state.imuGamma);
-    // Rotate horizontally around world Z by -yawZero so zeroed direction aligns with +Y (forward)
     const c = Math.cos(-state.yawZero), s = Math.sin(-state.yawZero);
-    // Apply standard yaw rotation so zeroed vector has x=0, y>0
     const rx = c * w[0] + s * w[1];
     const ry = -s * w[0] + c * w[1];
     const rz = Math.max(-1, Math.min(1, w[2]));
@@ -1226,7 +1192,7 @@
   }
 
   // =========================================================================
-  // 8. 3D CANVAS RENDERER (Mesh + Point Cloud + Phone Beam)
+  // 8. 3D CANVAS RENDERER
   // =========================================================================
   const c3d = document.getElementById('canvas3d');
   let dragging = false, lastX = 0, lastY = 0, pinchDist0 = 0;
@@ -1267,15 +1233,12 @@
     const fov = Math.min(w, h) * 0.92;
     const cx = w * 0.5, cyScreen = h * 0.54;
     const camD = state.camDist;
-    // Target centered slightly ahead of phone
     const tx = 0, ty = 1.0, tz = 0;
     return (x, y, z) => {
       const dx = x - tx, dy = y - ty, dz = z - tz;
-      // Rotate around Z (yaw)
       const x1 = dx * cy - dy * sy;
       const y1 = dx * sy + dy * cy;
       const z1 = dz;
-      // Rotate around X (pitch) looking toward +Y
       const yc = y1 * cp - z1 * sp;
       const zc = y1 * sp + z1 * cp;
       const depth = camD - yc;
@@ -1298,8 +1261,6 @@
     ctx.clearRect(0, 0, w, h);
 
     const proj = makeProjector(w, h);
-
-    // Draw radial range floor rings (z = -0.35m)
     const floorZ = -0.35;
     ctx.lineWidth = 1;
     for (let r = 1; r <= Math.ceil(cfg.maxRange); r++) {
@@ -1321,14 +1282,12 @@
         ctx.fillText(r + ' m', lp.sx + 4, lp.sy - 2);
       }
     }
-    // Cross axes
     const axL = proj(-cfg.maxRange, 0, floorZ), axR = proj(cfg.maxRange, 0, floorZ);
     const axB = proj(0, -1.5, floorZ), axF = proj(0, cfg.maxRange, floorZ);
     ctx.strokeStyle = 'rgba(0,229,255,0.12)';
     if (axL && axR) { ctx.beginPath(); ctx.moveTo(axL.sx, axL.sy); ctx.lineTo(axR.sx, axR.sy); ctx.stroke(); }
     if (axB && axF) { ctx.beginPath(); ctx.moveTo(axB.sx, axB.sy); ctx.lineTo(axF.sx, axF.sy); ctx.stroke(); }
 
-    // Draw Surface Mesh (painter-sorted quads)
     if (state.renderMode !== 2) {
       const quads = [];
       for (let ei = 0; ei < EL_CELLS - 1; ei++) {
@@ -1339,7 +1298,6 @@
           const c11 = state.grid[(ei + 1) * AZ_CELLS + aiNext];
           const c01 = state.grid[(ei + 1) * AZ_CELLS + ai];
           if (!c00 || !c10 || !c11 || !c01) continue;
-          // Skip discontinuity edges across doorways/objects
           const dMin = Math.min(c00.dist, c10.dist, c11.dist, c01.dist);
           const dMax = Math.max(c00.dist, c10.dist, c11.dist, c01.dist);
           if (dMax - dMin > 0.72) continue;
@@ -1372,7 +1330,6 @@
       }
     }
 
-    // Draw Point Cloud
     if (state.renderMode !== 1 && state.points.length > 0) {
       const projPts = [];
       for (let i = 0; i < state.points.length; i++) {
@@ -1390,7 +1347,6 @@
       }
     }
 
-    // Draw S26 Phone marker at origin + active acoustic ray beam
     const origin = proj(0, 0, 0);
     if (origin) {
       const rayLen = state.lastPeaks.length ? Math.min(cfg.maxRange, state.lastPeaks[0].dist) : Math.min(cfg.maxRange, 2.2);
@@ -1406,7 +1362,6 @@
         ctx.lineWidth = 2.2;
         ctx.stroke();
 
-        // Hit ping ring
         if (state.lastPeaks.length) {
           ctx.beginPath();
           ctx.arc(endPt.sx, endPt.sy, 6, 0, Math.PI * 2);
@@ -1437,7 +1392,7 @@
   }
 
   // =========================================================================
-  // 9. 2D SONAR RENDERER (Polar Cone Radar & Waterfall B-Scan)
+  // 9. 2D SONAR RENDERER
   // =========================================================================
   const c2d = document.getElementById('canvas2d');
 
@@ -1450,7 +1405,6 @@
       const cx = w * 0.5, cy = h * 0.88;
       const maxRpx = Math.min(w * 0.48, h * 0.82);
 
-      // Painted sonar sweeps with time decay
       const now = performance.now();
       for (const sw of state.polarSweeps) {
         const age = (now - sw.t) / 14000;
@@ -1473,7 +1427,6 @@
       }
       ctx.globalAlpha = 1;
 
-      // Range arcs & spokes
       ctx.lineWidth = 1;
       ctx.strokeStyle = 'rgba(0, 229, 255, 0.22)';
       ctx.font = '10.5px monospace';
@@ -1493,7 +1446,6 @@
         ctx.lineTo(cx + Math.cos(a) * maxRpx, cy + Math.sin(a) * maxRpx);
         ctx.stroke();
       }
-      // Active beam needle
       const curA = -Math.PI / 2 + state.azRad;
       ctx.beginPath();
       ctx.moveTo(cx, cy);
@@ -1502,7 +1454,6 @@
       ctx.lineWidth = 2;
       ctx.stroke();
     } else {
-      // Waterfall B-Scan: X = Distance, Y = Time (newest at top)
       const padL = 36, padB = 26, padT = 36, padR = 12;
       const pw = Math.max(10, w - padL - padR);
       const ph = Math.max(10, h - padT - padB);
@@ -1520,7 +1471,6 @@
           ctx.fillRect(x, y, pw / NUM_BINS + 0.8, rowH + 0.8);
         }
       }
-      // Grid & Labels
       ctx.strokeStyle = 'rgba(0,229,255,0.22)';
       ctx.lineWidth = 1;
       ctx.strokeRect(padL, padT, pw, ph);
@@ -1538,7 +1488,7 @@
   }
 
   // =========================================================================
-  // 10. ECHO OSCILLOSCOPE RENDERER (Matched-Filter Profile)
+  // 10. ECHO OSCILLOSCOPE RENDERER
   // =========================================================================
   const cScope = document.getElementById('canvasScope');
 
@@ -1551,12 +1501,10 @@
     const pw = Math.max(10, w - padL - padR);
     const ph = Math.max(10, h - padT - padB);
 
-    // Deadzone shade
     const dzX = padL + (Math.min(cfg.maxRange, cfg.minRange) / cfg.maxRange) * pw;
     ctx.fillStyle = 'rgba(255, 77, 109, 0.10)';
     ctx.fillRect(padL, padT, dzX - padL, ph);
 
-    // Grid
     ctx.strokeStyle = 'rgba(0,229,255,0.16)';
     ctx.lineWidth = 1;
     ctx.font = '10px monospace';
@@ -1572,16 +1520,25 @@
       ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(padL + pw, y); ctx.stroke();
     }
 
-    // Dynamic vertical scaling
-    let maxVal = 0.05;
-    for (let i = 0; i < NUM_BINS; i++) {
+    // Scale Y axis using bins OUTSIDE the blindzone so real echoes stay large & readable
+    const minBin = Math.floor((cfg.minRange / cfg.maxRange) * NUM_BINS);
+    let maxVal = 0.01;
+    for (let i = minBin; i < NUM_BINS; i++) {
       if (state.cleanProfile[i] > maxVal) maxVal = state.cleanProfile[i];
       if (state.rawProfile[i] > maxVal) maxVal = state.rawProfile[i];
     }
     if (state.baseline) {
-      for (let i = 0; i < NUM_BINS; i++) if (state.baseline[i] > maxVal) maxVal = state.baseline[i];
+      for (let i = minBin; i < NUM_BINS; i++) {
+        if (state.baseline[i] > maxVal) maxVal = state.baseline[i];
+      }
     }
     const yOf = v => padT + ph - Math.min(1, v / maxVal) * ph;
+
+    // Clip plot area vertically so blindzone direct-path bleed stays neat
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(padL, padT, pw, ph);
+    ctx.clip();
 
     // Raw profile (cyan subtle)
     ctx.beginPath();
@@ -1609,7 +1566,7 @@
       ctx.setLineDash([]);
     }
 
-    // Clean TVG profile (bold bright green/cyan)
+    // Clean TVG profile (bold bright green)
     ctx.beginPath();
     ctx.moveTo(padL, padT + ph);
     for (let i = 0; i < NUM_BINS; i++) {
@@ -1631,6 +1588,7 @@
     ctx.strokeStyle = '#10f981';
     ctx.lineWidth = 2.0;
     ctx.stroke();
+    ctx.restore();
 
     // Mark detected peaks
     for (const p of state.lastPeaks) {
@@ -1645,7 +1603,6 @@
       ctx.fillText(p.dist.toFixed(2) + ' m', x - 18, Math.max(padT + 12, y - 9));
     }
 
-    // Legend
     ctx.font = '10px sans-serif';
     ctx.fillStyle = 'rgba(255,77,109,0.9)'; ctx.fillText('Blindzone', padL + 4, padT + 12);
     ctx.fillStyle = 'rgba(0,229,255,0.8)';  ctx.fillText('— Roh', w - 190, padT + 12);
@@ -1653,7 +1610,6 @@
     ctx.fillStyle = '#10f981';              ctx.fillText('— Echo (TVG)', w - 90, padT + 12);
   }
 
-  // Main render loop
   function renderLoop() {
     if (state.activeTab === 'view3d') draw3D();
     else if (state.activeTab === 'view2d') draw2D();
@@ -1662,7 +1618,7 @@
   }
 
   // =========================================================================
-  // 11. EXPORTS (.OBJ, .PLY, .JSON Lab Data)
+  // 11. EXPORTS (.OBJ, .PLY, .JSON)
   // =========================================================================
   function downloadText(filename, text, mime = 'text/plain') {
     const blob = new Blob([text], { type: mime });
@@ -1879,7 +1835,6 @@
     showToast('Karte geleert');
   }
 
-  // Event bindings
   document.getElementById('btnStart').onclick = () => state.mode === 'live' ? stopAll() : startLive();
   document.getElementById('btnSim').onclick = () => state.mode === 'sim' ? stopAll() : startSim();
 
@@ -1965,12 +1920,17 @@
   document.getElementById('selCh').onchange = e => { cfg.speakerChannel = e.target.value; invalidateBaseline(); };
   document.getElementById('selAxis').onchange = e => { cfg.axis = e.target.value; zeroYaw(); };
 
-  // Init
   if (!window.isSecureContext) document.getElementById('secureWarn').style.display = 'block';
   syncUIFromCfg();
   buildChirpTemplate();
   requestAnimationFrame(renderLoop);
 })();
+</script>
+
+<script>
+  if ('serviceWorker' in navigator && window.isSecureContext) {
+    window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => {}));
+  }
 </script>
 </body>
 </html>
