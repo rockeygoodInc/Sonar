@@ -1,0 +1,1976 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<title>S26 Echolot — Akustisches 2D/3D Sonar</title>
+<style>
+  :root {
+    --bg: #040911;
+    --surface: rgba(10, 21, 34, 0.88);
+    --surface-solid: #0a1522;
+    --border: rgba(0, 229, 255, 0.22);
+    --text: #e6f4ff;
+    --muted: #7aa0bd;
+    --cyan: #00e5ff;
+    --green: #10f981;
+    --amber: #ffb300;
+    --red: #ff4d6d;
+    --accent: #00b8ff;
+    --safe-b: env(safe-area-inset-bottom, 0px);
+    --safe-t: env(safe-area-inset-top, 0px);
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; user-select: none; }
+  html, body {
+    margin: 0; padding: 0; height: 100%; width: 100%;
+    background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    overflow: hidden;
+  }
+  body { display: flex; flex-direction: column; }
+
+  /* Header */
+  header {
+    padding: calc(8px + var(--safe-t)) 12px 8px;
+    background: linear-gradient(180deg, rgba(6,16,28,0.98), rgba(4,9,17,0.85));
+    border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    flex-shrink: 0;
+  }
+  .brand { display: flex; flex-direction: column; min-width: 0; }
+  .brand-title {
+    font-weight: 800; font-size: 15px; letter-spacing: 0.08em; color: var(--cyan);
+    display: flex; align-items: center; gap: 6px;
+  }
+  .dot {
+    width: 8px; height: 8px; border-radius: 50%; background: var(--muted);
+    box-shadow: 0 0 8px currentColor; flex-shrink: 0;
+  }
+  .dot.live { background: var(--green); color: var(--green); animation: pulse 1.2s infinite; }
+  .dot.sim  { background: var(--amber); color: var(--amber); animation: pulse 1.4s infinite; }
+  @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.35; } }
+  .brand-sub {
+    font-size: 10.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    font-variant-numeric: tabular-nums;
+  }
+  .hdr-actions { display: flex; gap: 6px; flex-shrink: 0; }
+  button {
+    font: inherit; border: 1px solid var(--border); background: rgba(0, 229, 255, 0.09);
+    color: var(--text); border-radius: 10px; padding: 7px 11px; font-size: 12px; font-weight: 600;
+    cursor: pointer; transition: transform 0.08s, background 0.15s;
+  }
+  button:active { transform: scale(0.96); }
+  button.primary {
+    background: linear-gradient(135deg, #00c6ff, #0072ff); border-color: rgba(0,229,255,0.6); color: #fff;
+  }
+  button.danger {
+    background: linear-gradient(135deg, #ff4d6d, #c9184a); border-color: rgba(255,77,109,0.6); color: #fff;
+  }
+  button.amber {
+    background: rgba(255,179,0,0.16); border-color: rgba(255,179,0,0.5); color: #ffd166;
+  }
+  button.active-pill {
+    background: rgba(0, 229, 255, 0.25); border-color: var(--cyan); color: #fff;
+  }
+  button.sm { padding: 5px 9px; font-size: 11px; border-radius: 8px; }
+
+  /* Warning Banner */
+  #secureWarn {
+    display: none; padding: 7px 12px; font-size: 11.5px; line-height: 1.35;
+    background: rgba(255,179,0,0.15); border-bottom: 1px solid rgba(255,179,0,0.4); color: #ffe08a;
+    flex-shrink: 0;
+  }
+
+  /* Main Area */
+  main { flex: 1; position: relative; overflow: hidden; min-height: 0; }
+  .view { display: none; position: absolute; inset: 0; flex-direction: column; overflow: hidden; }
+  .view.active { display: flex; }
+
+  /* Canvas Wrap */
+  .canvas-wrap {
+    flex: 1; position: relative; min-height: 0; overflow: hidden;
+    background: radial-gradient(circle at 50% 50%, #091829 0%, #040911 72%);
+  }
+  canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+
+  /* Floating HUD */
+  .hud-top {
+    position: absolute; top: 8px; left: 8px; right: 8px; pointer-events: none;
+    display: flex; justify-content: space-between; align-items: flex-start; gap: 6px;
+  }
+  .pill {
+    pointer-events: auto;
+    background: rgba(4, 12, 22, 0.78); backdrop-filter: blur(8px);
+    border: 1px solid rgba(0,229,255,0.22); border-radius: 8px;
+    padding: 4px 8px; font-size: 11px; font-variant-numeric: tabular-nums; color: #cceaff;
+  }
+  .pill strong { color: var(--cyan); }
+  .pill.lock-ok { border-color: rgba(16,249,129,0.55); color: var(--green); }
+  .pill.lock-wait { border-color: rgba(255,179,0,0.45); color: var(--amber); }
+
+  /* Toolbar Strip below canvas */
+  .toolbar {
+    display: flex; flex-wrap: wrap; gap: 5px; padding: 7px 9px;
+    background: var(--surface-solid); border-top: 1px solid rgba(0,229,255,0.14);
+    align-items: center; justify-content: space-between; flex-shrink: 0;
+  }
+  .toolbar-group { display: flex; gap: 5px; flex-wrap: wrap; align-items: center; }
+
+  /* Settings Panel */
+  .settings-scroll {
+    flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 12px 12px 24px;
+    display: flex; flex-direction: column; gap: 10px;
+  }
+  .card {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 14px;
+    padding: 12px; display: flex; flex-direction: column; gap: 9px;
+  }
+  .card h3 {
+    margin: 0; font-size: 12.5px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--cyan);
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  .row {
+    display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 12.5px;
+  }
+  .row label { color: #d6ebff; flex: 1; }
+  .row .val { color: var(--cyan); font-variant-numeric: tabular-nums; font-weight: 700; min-width: 58px; text-align: right; }
+  input[type="range"] { width: 100%; accent-color: var(--cyan); margin: 2px 0; }
+  select {
+    background: #06121f; color: var(--text); border: 1px solid var(--border);
+    border-radius: 8px; padding: 6px 8px; font-size: 12px;
+  }
+  .btn-row { display: flex; gap: 6px; flex-wrap: wrap; }
+  .btn-row button { flex: 1; min-width: 100px; }
+  .hint { font-size: 11px; color: var(--muted); line-height: 1.4; margin: 0; }
+  .diag-grid {
+    display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; font-size: 11px;
+    font-variant-numeric: tabular-nums;
+  }
+  .diag-item {
+    background: rgba(0, 229, 255, 0.05); border: 1px solid rgba(0,229,255,0.12);
+    border-radius: 8px; padding: 6px 8px;
+  }
+  .diag-item span { display: block; color: var(--muted); font-size: 10px; }
+  .diag-item b { color: var(--text); font-size: 12px; }
+
+  /* Bottom Navigation */
+  nav {
+    display: grid; grid-template-columns: repeat(4, 1fr);
+    background: rgba(5, 13, 22, 0.98); border-top: 1px solid var(--border);
+    padding: 4px 4px calc(4px + var(--safe-b)); flex-shrink: 0;
+  }
+  nav button {
+    background: transparent; border: none; border-radius: 10px; padding: 7px 2px;
+    display: flex; flex-direction: column; align-items: center; gap: 2px;
+    color: var(--muted); font-size: 10.5px; font-weight: 600;
+  }
+  nav button .ico { font-size: 16px; line-height: 1; }
+  nav button.active { color: var(--cyan); background: rgba(0,229,255,0.1); }
+
+  /* Toast */
+  #toast {
+    position: fixed; left: 50%; bottom: calc(68px + var(--safe-b)); transform: translateX(-50%);
+    background: rgba(6, 20, 34, 0.94); border: 1px solid var(--cyan); color: #fff;
+    padding: 8px 14px; border-radius: 999px; font-size: 12px; font-weight: 600;
+    pointer-events: none; opacity: 0; transition: opacity 0.2s; z-index: 99;
+    max-width: 92vw; text-align: center; box-shadow: 0 6px 24px rgba(0,0,0,0.5);
+  }
+  #toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="brand">
+    <div class="brand-title"><span id="statusDot" class="dot"></span> S26 ECHOLOT</div>
+    <div id="statusSub" class="brand-sub">Bereit · Mikrofon &amp; Lautsprecher</div>
+  </div>
+  <div class="hdr-actions">
+    <button id="btnSim" class="amber sm">Demo</button>
+    <button id="btnStart" class="primary">Start</button>
+  </div>
+</header>
+
+<div id="secureWarn">
+  ⚠️ Unsicherer Kontext erkannt (kein HTTPS / localhost). Chrome blockiert hier Mikrofon &amp; Gyroskop. Starte die Datei über <b>HTTPS</b> (z.B. Netlify Drop / GitHub Pages) oder <b>http://localhost</b> – oder teste erst mit <b>Demo</b>.
+</div>
+
+<main>
+  <!-- 3D MAP VIEW -->
+  <section id="view3d" class="view active">
+    <div class="canvas-wrap">
+      <canvas id="canvas3d"></canvas>
+      <div class="hud-top">
+        <div id="hud3dLeft" class="pill">Distanz: <strong>—</strong><br>Punkte: <strong id="statPts">0</strong> · Zellen: <strong id="statCells">0</strong></div>
+        <div id="hud3dRight" class="pill lock-wait">WAIT</div>
+      </div>
+    </div>
+    <div class="toolbar">
+      <div class="toolbar-group">
+        <button id="btnZeroYaw" class="sm">Nullen</button>
+        <button id="btnCalib3d" class="sm">Basis-Kalib.</button>
+        <button id="btnToggleIMU" class="sm active-pill">IMU: AN</button>
+        <button id="btnRenderMode" class="sm">Mesh+Pkt</button>
+      </div>
+      <div class="toolbar-group">
+        <button id="btnAutoSweep" class="sm">Schwenk</button>
+        <button id="btnClear3d" class="sm">Leeren</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- 2D SONAR VIEW -->
+  <section id="view2d" class="view">
+    <div class="canvas-wrap">
+      <canvas id="canvas2d"></canvas>
+      <div class="hud-top">
+        <div id="hud2dLeft" class="pill">Modus: <strong id="stat2dMode">Polar-Radar</strong> · Azimut: <strong id="statAz">0°</strong></div>
+        <div id="hud2dRight" class="pill">Peak: <strong id="statPeak2d">—</strong></div>
+      </div>
+    </div>
+    <div class="toolbar">
+      <div class="toolbar-group">
+        <button id="btnModePolar" class="sm active-pill">Polar-Radar</button>
+        <button id="btnModeWaterfall" class="sm">B-Scan (Zeit)</button>
+      </div>
+      <div class="toolbar-group">
+        <button id="btnCalib2d" class="sm">Basis-Kalib.</button>
+        <button id="btnClear2d" class="sm">Leeren</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ECHO SCOPE VIEW -->
+  <section id="viewScope" class="view">
+    <div class="canvas-wrap">
+      <canvas id="canvasScope"></canvas>
+      <div class="hud-top">
+        <div id="hudScopeLeft" class="pill">Direktschall-SNR: <strong id="statSNR">—</strong><br>Echo-Peaks: <strong id="statPeaks">—</strong></div>
+        <div id="hudScopeRight" class="pill">Basis: <strong id="statBase">Keine</strong></div>
+      </div>
+    </div>
+    <div class="toolbar">
+      <div class="toolbar-group">
+        <button id="btnCalibScope" class="sm primary">Basis kalibrieren (6×)</button>
+        <button id="btnClearBase" class="sm">Basis löschen</button>
+      </div>
+      <div class="toolbar-group">
+        <button id="btnOnePt50" class="sm amber">50 cm Wand-Ref</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- SETTINGS & LAB VIEW -->
+  <section id="viewSetup" class="view">
+    <div class="settings-scroll">
+
+      <div class="card">
+        <h3>Signal &amp; Frequenzband</h3>
+        <div class="row">
+          <label for="selPreset">Chirp-Profil</label>
+          <select id="selPreset">
+            <option value="audible">Hörbar-Test (8–16 kHz) · Stärkstes Echo</option>
+            <option value="near" selected>Nah-Ultraschall (16–21 kHz) · Standard</option>
+            <option value="ultra">Leise/Ultraschall (18–22 kHz)</option>
+            <option value="wide">Breitband (12–20 kHz) · Beste Auflösung</option>
+          </select>
+        </div>
+        <div class="row"><label>Startfrequenz f₀</label><span class="val" id="vF0">16.0 kHz</span></div>
+        <input type="range" id="rF0" min="4000" max="21000" step="500" value="16000">
+        <div class="row"><label>Endfrequenz f₁</label><span class="val" id="vF1">21.0 kHz</span></div>
+        <input type="range" id="rF1" min="6000" max="22500" step="500" value="21000">
+        <div class="row"><label>Chirp-Dauer</label><span class="val" id="vDur">10 ms</span></div>
+        <input type="range" id="rDur" min="5" max="24" step="1" value="10">
+        <div class="row"><label>Ping-Intervall</label><span class="val" id="vInt">180 ms</span></div>
+        <input type="range" id="rInt" min="120" max="450" step="10" value="180">
+        <div class="row"><label>Lautstärke (ohne Kopfhörer!)</label><span class="val" id="vVol">65 %</span></div>
+        <input type="range" id="rVol" min="5" max="100" step="5" value="65">
+        <div class="row">
+          <label for="selCh">Lautsprecher-Kanal</label>
+          <select id="selCh">
+            <option value="both" selected>Beide (Stereo)</option>
+            <option value="left">Nur Links (Test Oben/Unten)</option>
+            <option value="right">Nur Rechts (Test Unten/Oben)</option>
+          </select>
+        </div>
+        <p class="hint">Tipp: Starte für den allerersten Test kurz mit <b>Hörbar-Test (8–16 kHz)</b> bei 40–60 % Lautstärke und bewege deine Hand oder einen Karton vor das Handy, um die Echo-Spitze sofort live im Echo-Profil zu sehen.</p>
+      </div>
+
+      <div class="card">
+        <h3>Akustische Auswertung &amp; Kalibrierung</h3>
+        <div class="row"><label>Blindzone (Min. Distanz)</label><span class="val" id="vMinR">0.22 m</span></div>
+        <input type="range" id="rMinR" min="0.08" max="0.60" step="0.02" value="0.22">
+        <div class="row"><label>Max. Reichweite</label><span class="val" id="vMaxR">3.5 m</span></div>
+        <input type="range" id="rMaxR" min="1.5" max="6.0" step="0.5" value="3.5">
+        <div class="row"><label>TVG-Tiefenverstärkung (r^p)</label><span class="val" id="vTVG">1.30</span></div>
+        <input type="range" id="rTVG" min="0.0" max="2.4" step="0.1" value="1.3">
+        <div class="row"><label>Echo-Schwelle (Multiplikator)</label><span class="val" id="vThr">4.0×</span></div>
+        <input type="range" id="rThr" min="1.5" max="12.0" step="0.5" value="4.0">
+        <div class="row"><label>Basis-Abzug</label><span class="val" id="vSub">0.95</span></div>
+        <input type="range" id="rSub" min="0.0" max="1.2" step="0.05" value="0.95">
+        <div class="row"><label>Offset Speaker↔Mic (d₀)</label><span class="val" id="vD0">8.0 cm</span></div>
+        <input type="range" id="rD0" min="-30" max="60" step="0.5" value="8.0">
+        <div class="row"><label>Raumtemperatur (Schallgeschw.)</label><span class="val" id="vTemp">21 °C</span></div>
+        <input type="range" id="rTemp" min="0" max="40" step="1" value="21">
+        <div class="row">
+          <label for="selAxis">Mess-Achse beim Scannen</label>
+          <select id="selAxis">
+            <option value="top" selected>Oberkante (+Y · Fernbedienung)</option>
+            <option value="back">Rückseite (−Z · wie Kamera)</option>
+            <option value="bottom">Unterkante (−Y · Lautspr. unten)</option>
+          </select>
+        </div>
+        <div class="btn-row">
+          <button id="btnRef50" class="amber sm">Kalib: 50 cm Wand</button>
+          <button id="btnRef100" class="amber sm">Kalib: 100 cm Wand</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>3D- &amp; Experimental-Export</h3>
+        <div class="btn-row">
+          <button id="btnExpOBJ" class="sm">3D-Mesh (.OBJ)</button>
+          <button id="btnExpPLY" class="sm">Punktwolke (.PLY)</button>
+          <button id="btnExpJSON" class="primary sm">Lab-Daten (.JSON)</button>
+        </div>
+        <p class="hint">Der <b>Lab-Daten (.JSON)</b> Export speichert Abtastrate, Kanalanzahl, SNR, Frequenzband, aktuelle Echo-Kurve, Basislinie und Sensorwerte – perfekt für die Feinabstimmung auf dein S26.</p>
+      </div>
+
+      <div class="card">
+        <h3>Geräte-Diagnose</h3>
+        <div class="diag-grid">
+          <div class="diag-item"><span>Audio SampleRate</span><b id="dRate">—</b></div>
+          <div class="diag-item"><span>Mikrofon-Kanäle</span><b id="dCh">—</b></div>
+          <div class="diag-item"><span>Schallgeschwindigkeit</span><b id="dC">344.0 m/s</b></div>
+          <div class="diag-item"><span>Auflösung c/(2B)</span><b id="dRes">3.4 cm</b></div>
+          <div class="diag-item"><span>Direktschall-SNR</span><b id="dSNR">—</b></div>
+          <div class="diag-item"><span>Sensor (IMU)</span><b id="dIMU">Wartet</b></div>
+          <div class="diag-item"><span>Verarbeitungs-Pings</span><b id="dPings">0</b></div>
+          <div class="diag-item"><span>Audio-Pipeline</span><b id="dPipe">—</b></div>
+        </div>
+      </div>
+
+    </div>
+  </section>
+</main>
+
+<nav>
+  <button data-tab="view3d" class="active"><span class="ico">🧊</span><span>3D-Karte</span></button>
+  <button data-tab="view2d"><span class="ico">📡</span><span>2D-Sonar</span></button>
+  <button data-tab="viewScope"><span class="ico">📈</span><span>Echo-Profil</span></button>
+  <button data-tab="viewSetup"><span class="ico">⚙️</span><span>Setup</span></button>
+</nav>
+
+<div id="toast"></div>
+
+<script>
+(() => {
+  'use strict';
+
+  // =========================================================================
+  // 1. CONSTANTS & STATE
+  // =========================================================================
+  const FFT_N = 16384;          // ~341 ms window @ 48 kHz
+  const RING_N = 65536;         // ~1.36 s ring buffer
+  const NUM_BINS = 180;         // range profile bins
+  const AZ_CELLS = 60;          // 6 deg horizontal resolution (-180..+180)
+  const EL_CELLS = 24;          // 5 deg vertical resolution (-60..+60)
+  const MAX_POINTS = 2600;
+  const WATERFALL_ROWS = 140;
+
+  const PRESETS = {
+    audible: { f0: 8000,  f1: 16000, dur: 10 },
+    near:    { f0: 16000, f1: 21000, dur: 10 },
+    ultra:   { f0: 18000, f1: 22000, dur: 12 },
+    wide:    { f0: 12000, f1: 20000, dur: 12 },
+  };
+
+  const cfg = {
+    f0: 16000,
+    f1: 21000,
+    chirpMs: 10,
+    pingMs: 180,
+    volume: 0.65,
+    speakerChannel: 'both',
+    minRange: 0.22,
+    maxRange: 3.5,
+    tvgExp: 1.3,
+    threshold: 4.0,
+    subFactor: 0.95,
+    d0: 0.08,
+    tempC: 21,
+    axis: 'top',
+  };
+
+  const speedOfSound = () => 331.3 + 0.606 * cfg.tempC;
+
+  const state = {
+    mode: 'idle',           // 'idle' | 'live' | 'sim'
+    activeTab: 'view3d',
+    mode2d: 'polar',        // 'polar' | 'waterfall'
+    renderMode: 0,          // 0: Mesh+Pts, 1: Mesh, 2: Pts
+    useIMU: true,
+    autoSweep: false,
+    sampleRate: 48000,
+    micChannels: 0,
+    pipelineType: '—',
+    pings: 0,
+    locked: false,
+    directSNRdb: 0,
+    directAmp: 0,
+    noiseMed: 0,
+    lastPeaks: [],
+    rawProfile: new Float32Array(NUM_BINS),
+    cleanProfile: new Float32Array(NUM_BINS),
+    baseline: null,
+    calibRemaining: 0,
+    calibAccum: null,
+    calibCount: 0,
+    polarSweeps: [],        // { az, profile, time }
+    waterfall: [],          // array of Float32Array(NUM_BINS)
+    // IMU
+    imuAvailable: false,
+    imuAlpha: 0, imuBeta: 0, imuGamma: 0,
+    yawZero: 0,
+    dirWorld: [0, 1, 0],
+    azRad: 0, elRad: 0,
+    // 3D Orbit camera
+    camYaw: -0.55,
+    camPitch: 0.42,
+    camDist: 4.8,
+    // Map data
+    grid: new Array(AZ_CELLS * EL_CELLS),
+    points: [],
+    cellCount: 0,
+    // Audio internal
+    audioCtx: null,
+    stream: null,
+    workletNode: null,
+    scriptNode: null,
+    txGain: null,
+    merger: null,
+    txChirpBuffer: null,
+    refSpecRe: new Float64Array(FFT_N),
+    refSpecIm: new Float64Array(FFT_N),
+    chirpLen: 480,
+    refNorm: 1.0,
+    kMin: 1, kMax: 100,
+    ring: new Float32Array(RING_N),
+    ringWriteIdx: 0,
+    totalWritten: 0,
+    lastCheckTotal: 0,
+    lastDetectedAbs: -100000,
+    lastTxSampleAbs: -100000,
+    pingTimer: null,
+    wakeLock: null,
+    simT: 0,
+    pendingRefDist: null,
+    pendingRefCount: 0,
+    pendingRefSum: 0,
+  };
+
+  for (let i = 0; i < state.grid.length; i++) state.grid[i] = null;
+
+  // =========================================================================
+  // 2. FAST PRECOMPUTED RADIX-2 FFT (N = 16384)
+  // =========================================================================
+  const bitRev = new Uint32Array(FFT_N);
+  const cosTab = new Float64Array(FFT_N / 2);
+  const sinTab = new Float64Array(FFT_N / 2);
+  (() => {
+    const bits = Math.round(Math.log2(FFT_N));
+    for (let i = 0; i < FFT_N; i++) {
+      let r = 0, x = i;
+      for (let b = 0; b < bits; b++) { r = (r << 1) | (x & 1); x >>= 1; }
+      bitRev[i] = r;
+    }
+    for (let i = 0; i < FFT_N / 2; i++) {
+      const a = -2 * Math.PI * i / FFT_N;
+      cosTab[i] = Math.cos(a);
+      sinTab[i] = Math.sin(a);
+    }
+  })();
+
+  function fft(re, im, inverse) {
+    for (let i = 0; i < FFT_N; i++) {
+      const j = bitRev[i];
+      if (j > i) {
+        let t = re[i]; re[i] = re[j]; re[j] = t;
+        t = im[i]; im[i] = im[j]; im[j] = t;
+      }
+    }
+    const sign = inverse ? -1 : 1;
+    for (let size = 2; size <= FFT_N; size <<= 1) {
+      const half = size >> 1;
+      const step = FFT_N / size;
+      for (let i = 0; i < FFT_N; i += size) {
+        for (let k = 0; k < half; k++) {
+          const twIdx = k * step;
+          const wr = cosTab[twIdx];
+          const wi = sinTab[twIdx] * sign;
+          const idx1 = i + k;
+          const idx2 = idx1 + half;
+          const tr = wr * re[idx2] - wi * im[idx2];
+          const ti = wr * im[idx2] + wi * re[idx2];
+          re[idx2] = re[idx1] - tr;
+          im[idx2] = im[idx1] - ti;
+          re[idx1] += tr;
+          im[idx1] += ti;
+        }
+      }
+    }
+    if (inverse) {
+      const invN = 1 / FFT_N;
+      for (let i = 0; i < FFT_N; i++) { re[i] *= invN; im[i] *= invN; }
+    }
+  }
+
+  // Reusable DSP buffers
+  const fftRe = new Float64Array(FFT_N);
+  const fftIm = new Float64Array(FFT_N);
+  const prodRe = new Float64Array(FFT_N);
+  const prodIm = new Float64Array(FFT_N);
+  const envBuf = new Float64Array(FFT_N);
+  const noiseSample = new Float64Array(128);
+
+  // =========================================================================
+  // 3. CHIRP TEMPLATE & MATCHED FILTER
+  // =========================================================================
+  function buildChirpTemplate() {
+    const fs = state.sampleRate;
+    const f0 = Math.min(cfg.f0, cfg.f1 - 500);
+    const f1 = Math.max(cfg.f1, f0 + 500);
+    const T = cfg.chirpMs / 1000;
+    const L = Math.max(64, Math.min(2048, Math.round(T * fs)));
+    state.chirpLen = L;
+
+    const chirp = new Float32Array(L);
+    const sweepRate = (f1 - f0) / T;
+    for (let i = 0; i < L; i++) {
+      const t = i / fs;
+      const win = 0.5 * (1 - Math.cos((2 * Math.PI * i) / (L - 1))); // Hann window (-69 dB sidelobes @ 20cm!)
+      const phase = 2 * Math.PI * (f0 * t + 0.5 * sweepRate * t * t);
+      chirp[i] = Math.sin(phase) * win;
+    }
+
+    // FFT of reference template
+    state.refSpecRe.fill(0);
+    state.refSpecIm.fill(0);
+    for (let i = 0; i < L; i++) state.refSpecRe[i] = chirp[i];
+    fft(state.refSpecRe, state.refSpecIm, false);
+
+    state.kMin = Math.max(1, Math.floor(((f0 - 450) * FFT_N) / fs));
+    state.kMax = Math.min(FFT_N / 2 - 1, Math.ceil(((f1 + 450) * FFT_N) / fs));
+
+    // Compute exact normalization factor using autocorrelation peak
+    prodRe.fill(0); prodIm.fill(0);
+    for (let k = state.kMin; k <= state.kMax; k++) {
+      const sr = state.refSpecRe[k], si = state.refSpecIm[k];
+      prodRe[k] = 2 * (sr * sr + si * si);
+    }
+    fft(prodRe, prodIm, true);
+    let maxA = 1e-9;
+    for (let i = 0; i < FFT_N; i++) {
+      const m = Math.hypot(prodRe[i], prodIm[i]);
+      if (m > maxA) maxA = m;
+    }
+    state.refNorm = 1 / maxA;
+
+    // Build playable AudioBuffer if context exists
+    if (state.audioCtx) {
+      const buf = state.audioCtx.createBuffer(1, L, fs);
+      buf.getChannelData(0).set(chirp);
+      state.txChirpBuffer = buf;
+    }
+    updateDiagnostics();
+  }
+
+  function invalidateBaseline() {
+    state.baseline = null;
+    state.calibRemaining = 0;
+    document.getElementById('statBase').textContent = 'Keine';
+  }
+
+  function processAudioWindow() {
+    const fs = state.sampleRate;
+    const c = speedOfSound();
+    const maxEchoSamples = Math.ceil(((2 * cfg.maxRange + 0.5) / c) * fs) + 128;
+    const windowStartAbs = state.totalWritten - FFT_N;
+    if (windowStartAbs < 0) return;
+
+    // Copy ring buffer segment into fftRe
+    let idx = (state.ringWriteIdx - FFT_N + RING_N) % RING_N;
+    for (let i = 0; i < FFT_N; i++) {
+      fftRe[i] = state.ring[idx];
+      fftIm[i] = 0;
+      idx++;
+      if (idx === RING_N) idx = 0;
+    }
+
+    fft(fftRe, fftIm, false);
+
+    // Analytic bandpass matched filter (positive passband freqs only -> Hilbert envelope)
+    prodRe.fill(0);
+    prodIm.fill(0);
+    const kMin = state.kMin, kMax = state.kMax;
+    const sRe = state.refSpecRe, sIm = state.refSpecIm;
+    for (let k = kMin; k <= kMax; k++) {
+      const xr = fftRe[k], xi = fftIm[k];
+      const sr = sRe[k], si = sIm[k];
+      prodRe[k] = 2 * (xr * sr + xi * si);
+      prodIm[k] = 2 * (xi * sr - xr * si);
+    }
+    fft(prodRe, prodIm, true);
+
+    const norm = state.refNorm;
+    for (let i = 0; i < FFT_N; i++) {
+      envBuf[i] = Math.hypot(prodRe[i], prodIm[i]) * norm;
+    }
+
+    // Valid search zone (avoid wrap-around & ensure enough trailing samples for full echo range)
+    const searchLo = state.chirpLen + 32;
+    const searchHi = FFT_N - maxEchoSamples;
+    if (searchHi <= searchLo + 64) return;
+
+    // Fast median noise estimate (128 strided samples)
+    const stride = Math.floor((searchHi - searchLo) / 128);
+    for (let i = 0; i < 128; i++) noiseSample[i] = envBuf[searchLo + i * stride];
+    noiseSample.sort();
+    const noiseMed = Math.max(1e-7, noiseSample[56]); // ~44th percentile, robust against echoes
+    state.noiseMed = noiseMed;
+
+    // Enforce minimum gap from previous detected chirp
+    const minGap = Math.floor(Math.max(0.09, cfg.pingMs * 0.00055) * fs);
+    const eligibleLo = Math.max(searchLo, (state.lastDetectedAbs - windowStartAbs) + minGap);
+    if (eligibleLo >= searchHi - 10) return;
+
+    // Global maximum in eligible range
+    let gMax = 0;
+    for (let i = eligibleLo; i < searchHi; i++) {
+      if (envBuf[i] > gMax) gMax = envBuf[i];
+    }
+
+    const snrLin = gMax / noiseMed;
+    const snrDb = 20 * Math.log10(Math.max(1, snrLin));
+
+    if (snrLin < 4.5 || gMax < 0.0004) {
+      state.locked = false;
+      state.directSNRdb = snrDb;
+      return;
+    }
+
+    // Pick EARLIEST local maximum >= 35% of global max & >= 5× noise (locks onto direct path, not wall!)
+    const earlyThr = Math.max(gMax * 0.35, noiseMed * 5.0);
+    let peakIdx = -1;
+    for (let i = eligibleLo + 1; i < searchHi - 1; i++) {
+      const v = envBuf[i];
+      if (v >= earlyThr && v >= envBuf[i - 1] && v >= envBuf[i + 1]) {
+        peakIdx = i;
+        break;
+      }
+    }
+    if (peakIdx < 0) return;
+
+    // Parabolic sub-sample refinement
+    const y0 = envBuf[peakIdx - 1], y1 = envBuf[peakIdx], y2 = envBuf[peakIdx + 1];
+    const denom = (y0 - 2 * y1 + y2);
+    const frac = Math.abs(denom) > 1e-12 ? Math.max(-0.5, Math.min(0.5, 0.5 * (y0 - y2) / denom)) : 0;
+    const peakExact = peakIdx + frac;
+
+    state.lastDetectedAbs = windowStartAbs + peakIdx;
+    state.locked = true;
+    state.directAmp = y1;
+    state.directSNRdb = snrDb;
+
+    // Max-pool envelope into NUM_BINS range bins (0..maxRange)
+    const raw = state.rawProfile;
+    const dr = cfg.maxRange / NUM_BINS;
+    for (let b = 0; b < NUM_BINS; b++) {
+      const dLo = Math.max(0, b * dr);
+      const dHi = (b + 1) * dr;
+      const sLo = Math.floor(peakExact + ((2 * dLo - cfg.d0) / c) * fs);
+      const sHi = Math.ceil(peakExact + ((2 * dHi - cfg.d0) / c) * fs);
+      let m = 0;
+      const a = Math.max(0, sLo), z = Math.min(FFT_N - 1, Math.max(a, sHi));
+      for (let s = a; s <= z; s++) {
+        if (envBuf[s] > m) m = envBuf[s];
+      }
+      raw[b] = m;
+    }
+
+    ingestRawProfile(raw, noiseMed);
+  }
+
+  function ingestRawProfile(raw, noiseFloor) {
+    // Handle baseline calibration accumulation
+    if (state.calibRemaining > 0) {
+      if (!state.calibAccum) {
+        state.calibAccum = new Float32Array(NUM_BINS);
+        state.calibCount = 0;
+      }
+      for (let i = 0; i < NUM_BINS; i++) state.calibAccum[i] += raw[i];
+      state.calibCount++;
+      state.calibRemaining--;
+      if (state.calibRemaining === 0) {
+        state.baseline = new Float32Array(NUM_BINS);
+        for (let i = 0; i < NUM_BINS; i++) state.baseline[i] = state.calibAccum[i] / state.calibCount;
+        document.getElementById('statBase').textContent = 'Aktiv ✓';
+        showToast('Basis-Kalibrierung gespeichert (' + state.calibCount + ' Pings)');
+      } else {
+        document.getElementById('statBase').textContent = `Kalib. ${state.calibCount}/${state.calibCount + state.calibRemaining}`;
+      }
+    }
+
+    const dr = cfg.maxRange / NUM_BINS;
+    const clean = state.cleanProfile;
+    const base = state.baseline;
+    const minBin = Math.floor(cfg.minRange / dr);
+
+    // Apply baseline subtraction + deadzone cut + TVG
+    let sumClean = 0, cntClean = 0;
+    const cleanVals = [];
+    for (let i = 0; i < NUM_BINS; i++) {
+      if (i < minBin) { clean[i] = 0; continue; }
+      const d = (i + 0.5) * dr;
+      let val = raw[i];
+      if (base) val = Math.max(0, val - cfg.subFactor * base[i]);
+      const tvg = Math.pow(Math.max(0.25, d), cfg.tvgExp);
+      const out = val * tvg;
+      clean[i] = out;
+      if (out > 0) { sumClean += out; cntClean++; cleanVals.push(out); }
+    }
+
+    // Dynamic noise level after TVG (40th percentile of active region)
+    let dynNoise = Math.max(1e-7, noiseFloor * 1.4);
+    if (cleanVals.length > 12) {
+      cleanVals.sort((a, b) => a - b);
+      dynNoise = Math.max(dynNoise, cleanVals[Math.floor(cleanVals.length * 0.40)]);
+    }
+    const peakThr = dynNoise * cfg.threshold;
+
+    // Detect up to 4 distinct echo peaks (min separation ~0.18 m)
+    const minSepBins = Math.max(2, Math.round(0.18 / dr));
+    const candidates = [];
+    for (let i = Math.max(minBin + 1, 2); i < NUM_BINS - 1; i++) {
+      const v = clean[i];
+      if (v > peakThr && v >= clean[i - 1] && v >= clean[i + 1]) {
+        candidates.push({ bin: i, dist: (i + 0.5) * dr, amp: v, snr: v / dynNoise });
+      }
+    }
+    candidates.sort((a, b) => b.amp - a.amp);
+    const peaks = [];
+    for (const c of candidates) {
+      if (peaks.every(p => Math.abs(p.bin - c.bin) >= minSepBins)) {
+        peaks.push(c);
+        if (peaks.length >= 4) break;
+      }
+    }
+    peaks.sort((a, b) => a.dist - b.dist);
+    state.lastPeaks = peaks;
+
+    // One-point distance calibration (if armed)
+    if (state.pendingRefDist !== null && peaks.length > 0) {
+      // Pick strongest peak
+      const best = peaks.reduce((a, b) => (b.amp > a.amp ? b : a), peaks[0]);
+      state.pendingRefSum += best.dist;
+      state.pendingRefCount++;
+      if (state.pendingRefCount >= 4) {
+        const avgD = state.pendingRefSum / 4;
+        const delta = 2 * (state.pendingRefDist - avgD);
+        cfg.d0 = Math.max(-0.30, Math.min(0.60, cfg.d0 + delta));
+        syncUIFromCfg();
+        showToast(`Offset d₀ kalibriert auf ${(cfg.d0 * 100).toFixed(1)} cm (Ziel ${Math.round(state.pendingRefDist * 100)} cm)`);
+        state.pendingRefDist = null;
+      }
+    }
+
+    // Store normalized profile copy for Waterfall & Polar Radar
+    const normScale = Math.max(peakThr * 2.4, peaks.length ? Math.max(...peaks.map(p => p.amp)) : peakThr * 2.5);
+    const row = new Float32Array(NUM_BINS);
+    for (let i = 0; i < NUM_BINS; i++) {
+      row[i] = Math.min(1, Math.max(0, (clean[i] - dynNoise * 1.1) / Math.max(1e-7, normScale - dynNoise * 1.1)));
+    }
+
+    // Update current scan angles (autoSweep or IMU)
+    updateDirectionVector();
+
+    state.waterfall.unshift(row);
+    if (state.waterfall.length > WATERFALL_ROWS) state.waterfall.pop();
+
+    state.polarSweeps.push({ az: state.azRad, profile: row, t: performance.now() });
+    if (state.polarSweeps.length > 90) state.polarSweeps.shift();
+
+    // Update 3D Map (surface grid + multi-echo point cloud)
+    if (peaks.length > 0) {
+      const primary = peaks.reduce((a, b) => (b.amp > a.amp ? b : a), peaks[0]);
+      const azDeg = state.azRad * (180 / Math.PI);
+      const elDeg = state.elRad * (180 / Math.PI);
+      if (azDeg >= -180 && azDeg <= 180 && elDeg >= -60 && elDeg <= 60) {
+        const ai = Math.max(0, Math.min(AZ_CELLS - 1, Math.floor(((azDeg + 180) / 360) * AZ_CELLS)));
+        const ei = Math.max(0, Math.min(EL_CELLS - 1, Math.floor(((elDeg + 60) / 120) * EL_CELLS)));
+        const cellIdx = ei * AZ_CELLS + ai;
+        const w = Math.min(5, primary.snr / 4);
+        const existing = state.grid[cellIdx];
+        if (!existing) {
+          state.grid[cellIdx] = { dist: primary.dist, sumDist: primary.dist * w, sumW: w, strength: primary.snr, count: 1 };
+          state.cellCount++;
+        } else {
+          existing.sumDist = existing.sumDist * 0.72 + primary.dist * w;
+          existing.sumW = existing.sumW * 0.72 + w;
+          existing.dist = existing.sumDist / existing.sumW;
+          existing.strength = Math.max(existing.strength * 0.85, primary.snr);
+          existing.count++;
+        }
+      }
+
+      // Add up to top 3 peaks to point cloud
+      const dir = state.dirWorld;
+      const topPts = [...peaks].sort((a, b) => b.amp - a.amp).slice(0, 3);
+      for (const p of topPts) {
+        state.points.push({
+          x: dir[0] * p.dist,
+          y: dir[1] * p.dist,
+          z: dir[2] * p.dist,
+          dist: p.dist,
+          strength: p.snr,
+        });
+      }
+      if (state.points.length > MAX_POINTS) state.points.splice(0, state.points.length - MAX_POINTS);
+    }
+
+    state.pings++;
+    updateHUD();
+  }
+
+  // =========================================================================
+  // 4. AUDIO ENGINE (AudioWorklet + ScriptProcessor fallback)
+  // =========================================================================
+  const WORKLET_CODE = `
+    class RingCapture extends AudioWorkletProcessor {
+      constructor() {
+        super();
+        this.buf = new Float32Array(2048);
+        this.pos = 0;
+      }
+      process(inputs) {
+        const inp = inputs[0];
+        if (inp && inp[0]) {
+          const ch0 = inp[0];
+          for (let i = 0; i < ch0.length; i++) {
+            this.buf[this.pos++] = ch0[i];
+            if (this.pos >= 2048) {
+              this.port.postMessage(this.buf);
+              this.buf = new Float32Array(2048);
+              this.pos = 0;
+            }
+          }
+        }
+        return true;
+      }
+    }
+    registerProcessor('ring-capture', RingCapture);
+  `;
+
+  function pushAudioChunk(chunk) {
+    const r = state.ring;
+    let w = state.ringWriteIdx;
+    for (let i = 0; i < chunk.length; i++) {
+      r[w++] = chunk[i];
+      if (w === RING_N) w = 0;
+    }
+    state.ringWriteIdx = w;
+    state.totalWritten += chunk.length;
+    if (state.totalWritten >= FFT_N && state.totalWritten - state.lastCheckTotal >= 2048) {
+      state.lastCheckTotal = state.totalWritten;
+      processAudioWindow();
+    }
+  }
+
+  function fireChirp() {
+    if (state.mode !== 'live' || !state.audioCtx || !state.txChirpBuffer) return;
+    if (state.audioCtx.state === 'suspended') state.audioCtx.resume();
+    const src = state.audioCtx.createBufferSource();
+    src.buffer = state.txChirpBuffer;
+    if (cfg.speakerChannel === 'left') {
+      src.connect(state.merger, 0, 0);
+    } else if (cfg.speakerChannel === 'right') {
+      src.connect(state.merger, 0, 1);
+    } else {
+      src.connect(state.merger, 0, 0);
+      src.connect(state.merger, 0, 1);
+    }
+    src.start(state.audioCtx.currentTime + 0.008);
+    state.lastTxSampleAbs = state.totalWritten;
+  }
+
+  async function startLive() {
+    stopAll();
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      showToast('Mikrofon-API fehlt (HTTPS/localhost nötig) — starte Demo!');
+      return;
+    }
+    await requestIMUPermissionIfNeeded();
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: false,
+          noiseSuppression: false,
+          autoGainControl: false,
+          channelCount: { ideal: 2 },
+          sampleRate: { ideal: 48000 },
+        },
+        video: false,
+      });
+      state.stream = stream;
+      const track = stream.getAudioTracks()[0];
+      const settings = track.getSettings ? track.getSettings() : {};
+      state.micChannels = settings.channelCount || 1;
+
+      let ctx;
+      try { ctx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: 48000, latencyHint: 'interactive' }); }
+      catch { ctx = new (window.AudioContext || window.webkitAudioContext)(); }
+      state.audioCtx = ctx;
+      state.sampleRate = ctx.sampleRate;
+      await ctx.resume();
+
+      const src = ctx.createMediaStreamSource(stream);
+      if (!settings.channelCount && src.channelCount) state.micChannels = src.channelCount;
+
+      // Capture pipeline (AudioWorklet preferred, fallback ScriptProcessor)
+      let usedWorklet = false;
+      if (ctx.audioWorklet && window.Blob && window.URL) {
+        try {
+          const blob = new Blob([WORKLET_CODE], { type: 'application/javascript' });
+          const url = URL.createObjectURL(blob);
+          await ctx.audioWorklet.addModule(url);
+          URL.revokeObjectURL(url);
+          const node = new AudioWorkletNode(ctx, 'ring-capture');
+          node.port.onmessage = e => pushAudioChunk(e.data);
+          src.connect(node);
+          const mute = ctx.createGain();
+          mute.gain.value = 0;
+          node.connect(mute);
+          mute.connect(ctx.destination);
+          state.workletNode = node;
+          usedWorklet = true;
+          state.pipelineType = 'AudioWorklet';
+        } catch (err) {
+          console.warn('AudioWorklet fallback:', err);
+        }
+      }
+      if (!usedWorklet) {
+        const sp = ctx.createScriptProcessor(2048, 1, 1);
+        sp.onaudioprocess = ev => pushAudioChunk(ev.inputBuffer.getChannelData(0));
+        src.connect(sp);
+        const mute = ctx.createGain();
+        mute.gain.value = 0;
+        sp.connect(mute);
+        mute.connect(ctx.destination);
+        state.scriptNode = sp;
+        state.pipelineType = 'ScriptProc';
+      }
+
+      // Speaker output routing
+      const merger = ctx.createChannelMerger(2);
+      const txGain = ctx.createGain();
+      txGain.gain.value = cfg.volume;
+      merger.connect(txGain);
+      txGain.connect(ctx.destination);
+      state.merger = merger;
+      state.txGain = txGain;
+
+      // Reset ring buffer
+      state.ring.fill(0);
+      state.ringWriteIdx = 0;
+      state.totalWritten = 0;
+      state.lastCheckTotal = 0;
+      state.lastDetectedAbs = -100000;
+      buildChirpTemplate();
+
+      state.mode = 'live';
+      state.pingTimer = setInterval(fireChirp, cfg.pingMs);
+      setTimeout(fireChirp, 120);
+      if (navigator.wakeLock && navigator.wakeLock.request) {
+        navigator.wakeLock.request('screen').then(w => state.wakeLock = w).catch(() => {});
+      }
+      updateUIState();
+      updateDiagnostics();
+      showToast(`Echolot aktiv (${state.sampleRate} Hz, ${state.micChannels}ch)`);
+    } catch (e) {
+      console.error(e);
+      showToast('Mikrofon-Fehler: ' + (e.message || e.name));
+      stopAll();
+    }
+  }
+
+  // =========================================================================
+  // 5. SIMULATION / DEMO MODE (uses real echo geometry & profile pipeline!)
+  // =========================================================================
+  function simTick() {
+    state.simT += 0.085;
+    // Sweep smoothly across a virtual room (walls + desk obstacle + corner)
+    const az = Math.sin(state.simT * 0.55) * 1.15;
+    const el = Math.sin(state.simT * 0.27) * 0.42;
+    if (!state.useIMU || !state.imuAvailable) {
+      state.azRad = az;
+      state.elRad = el;
+      const ce = Math.cos(el);
+      state.dirWorld = [Math.sin(az) * ce, Math.cos(az) * ce, Math.sin(el)];
+    } else {
+      updateDirectionVector();
+    }
+
+    const dx = state.dirWorld[0], dy = state.dirWorld[1], dz = state.dirWorld[2];
+    const hits = [];
+    // Front wall y = 2.4 m
+    if (dy > 0.15) hits.push({ d: 2.4 / dy, a: 0.45 });
+    // Left wall x = -1.6 m
+    if (dx < -0.15) hits.push({ d: -1.6 / dx, a: 0.38 });
+    // Right wall x = 1.9 m
+    if (dx > 0.15) hits.push({ d: 1.9 / dx, a: 0.36 });
+    // Floating box / monitor obstacle near (0.45, 1.15, 0.05)
+    const bx = 0.45, by = 1.15, bz = 0.05, r = 0.34;
+    const proj = bx * dx + by * dy + bz * dz;
+    if (proj > 0) {
+      const dist2 = (bx - proj * dx) ** 2 + (by - proj * dy) ** 2 + (bz - proj * dz) ** 2;
+      if (dist2 < r * r) hits.push({ d: Math.max(0.35, proj - Math.sqrt(r * r - dist2)), a: 0.85 });
+    }
+    // Hand/lamp obstacle near (-0.55, 0.90, -0.10)
+    const hx = -0.55, hy = 0.90, hz = -0.10, hr = 0.22;
+    const hproj = hx * dx + hy * dy + hz * dz;
+    if (hproj > 0) {
+      const hd2 = (hx - hproj * dx) ** 2 + (hy - hproj * dy) ** 2 + (hz - hproj * dz) ** 2;
+      if (hd2 < hr * hr) hits.push({ d: Math.max(0.35, hproj - Math.sqrt(hr * hr - hd2)), a: 0.72 });
+    }
+
+    const raw = state.rawProfile;
+    const dr = cfg.maxRange / NUM_BINS;
+    for (let i = 0; i < NUM_BINS; i++) {
+      const d = (i + 0.5) * dr;
+      let val = 0.008 + Math.random() * 0.006;
+      // Direct-path bleed
+      if (d < 0.25) val += 0.25 * Math.exp(-d * 18);
+      for (const h of hits) {
+        if (h.d > 0.2 && h.d < cfg.maxRange) {
+          const atten = 1 / Math.max(0.35, Math.pow(h.d, 1.15));
+          val += h.a * atten * 0.28 * Math.exp(-Math.pow((d - h.d) / 0.055, 2));
+        }
+      }
+      raw[i] = val;
+    }
+    state.locked = true;
+    state.directSNRdb = 38 + Math.random() * 4;
+    state.directAmp = 0.75;
+    state.noiseMed = 0.01;
+    ingestRawProfile(raw, 0.01);
+  }
+
+  function startSim() {
+    stopAll();
+    state.mode = 'sim';
+    state.sampleRate = 48000;
+    state.micChannels = 1;
+    state.pipelineType = 'Simulator';
+    state.pingTimer = setInterval(simTick, 120);
+    updateUIState();
+    updateDiagnostics();
+    showToast('Demo-Simulation aktiv (virtueller Testraum)');
+  }
+
+  function stopAll() {
+    if (state.pingTimer) { clearInterval(state.pingTimer); state.pingTimer = null; }
+    if (state.workletNode) { try { state.workletNode.disconnect(); } catch {} state.workletNode = null; }
+    if (state.scriptNode) { try { state.scriptNode.disconnect(); } catch {} state.scriptNode = null; }
+    if (state.stream) { state.stream.getTracks().forEach(t => t.stop()); state.stream = null; }
+    if (state.audioCtx) { try { state.audioCtx.close(); } catch {} state.audioCtx = null; }
+    if (state.wakeLock) { try { state.wakeLock.release(); } catch {} state.wakeLock = null; }
+    state.mode = 'idle';
+    state.locked = false;
+    updateUIState();
+  }
+
+  // =========================================================================
+  // 6. IMU / ORIENTATION MATH (Exact W3C Rz(α)·Rx(β)·Ry(γ), gimbal-lock free!)
+  // =========================================================================
+  function getAxisLocalVector() {
+    if (cfg.axis === 'back') return [0, 0, -1];
+    if (cfg.axis === 'bottom') return [0, -1, 0];
+    return [0, 1, 0];
+  }
+
+  function computeWorldDir(alphaDeg, betaDeg, gammaDeg) {
+    const a = alphaDeg * Math.PI / 180;
+    const b = betaDeg * Math.PI / 180;
+    const g = gammaDeg * Math.PI / 180;
+    const ca = Math.cos(a), sa = Math.sin(a);
+    const cb = Math.cos(b), sb = Math.sin(b);
+    const cg = Math.cos(g), sg = Math.sin(g);
+    const [vx, vy, vz] = getAxisLocalVector();
+    // Ry(g) * v
+    const x1 = cg * vx + sg * vz;
+    const y1 = vy;
+    const z1 = -sg * vx + cg * vz;
+    // Rx(b) * v1
+    const x2 = x1;
+    const y2 = cb * y1 - sb * z1;
+    const z2 = sb * y1 + cb * z1;
+    // Rz(a) * v2
+    const wx = ca * x2 - sa * y2;
+    const wy = sa * x2 + ca * y2;
+    const wz = z2;
+    return [wx, wy, wz];
+  }
+
+  function updateDirectionVector() {
+    if (state.autoSweep) {
+      const t = performance.now() * 0.001;
+      const az = Math.sin(t * 0.7) * 1.1;
+      const el = Math.sin(t * 0.31) * 0.35;
+      state.azRad = az;
+      state.elRad = el;
+      const ce = Math.cos(el);
+      state.dirWorld = [Math.sin(az) * ce, Math.cos(az) * ce, Math.sin(el)];
+      return;
+    }
+    if (!state.useIMU || !state.imuAvailable) return;
+    const w = computeWorldDir(state.imuAlpha, state.imuBeta, state.imuGamma);
+    // Rotate horizontally around world Z by -yawZero so zeroed direction aligns with +Y (forward)
+    const c = Math.cos(-state.yawZero), s = Math.sin(-state.yawZero);
+    // Apply standard yaw rotation so zeroed vector has x=0, y>0
+    const rx = c * w[0] + s * w[1];
+    const ry = -s * w[0] + c * w[1];
+    const rz = Math.max(-1, Math.min(1, w[2]));
+    state.dirWorld = [rx, ry, rz];
+    state.azRad = Math.atan2(rx, ry);
+    state.elRad = Math.asin(rz);
+  }
+
+  function zeroYaw() {
+    if (state.imuAvailable) {
+      const w = computeWorldDir(state.imuAlpha, state.imuBeta, state.imuGamma);
+      state.yawZero = Math.atan2(w[0], w[1]);
+      updateDirectionVector();
+      showToast('Blickrichtung genullt (+Y = geradeaus)');
+    } else {
+      state.azRad = 0; state.elRad = 0; state.dirWorld = [0, 1, 0];
+      showToast('Richtung zurückgesetzt');
+    }
+  }
+
+  function onDeviceOrientation(e) {
+    if (e.alpha === null && e.beta === null && e.gamma === null) return;
+    if (!state.imuAvailable) {
+      state.imuAvailable = true;
+      state.imuAlpha = e.alpha || 0;
+      state.imuBeta = e.beta || 0;
+      state.imuGamma = e.gamma || 0;
+      const w = computeWorldDir(state.imuAlpha, state.imuBeta, state.imuGamma);
+      state.yawZero = Math.atan2(w[0], w[1]);
+      document.getElementById('dIMU').textContent = 'Aktiv ✓';
+    } else {
+      state.imuAlpha = e.alpha || 0;
+      state.imuBeta = e.beta || 0;
+      state.imuGamma = e.gamma || 0;
+    }
+  }
+
+  async function requestIMUPermissionIfNeeded() {
+    if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+      try { await DeviceOrientationEvent.requestPermission(); } catch {}
+    }
+    window.addEventListener('deviceorientation', onDeviceOrientation, true);
+  }
+  if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission !== 'function') {
+    window.addEventListener('deviceorientation', onDeviceOrientation, true);
+  }
+
+  // =========================================================================
+  // 7. COLOR PALETTE & CANVAS HELPERS
+  // =========================================================================
+  function distColor(d, alpha = 1) {
+    const t = Math.max(0, Math.min(1, (d - 0.25) / Math.max(0.5, cfg.maxRange - 0.25)));
+    let r, g, b;
+    if (t < 0.28) {
+      const k = t / 0.28;
+      r = 255; g = Math.round(77 + 135 * k); b = Math.round(126 - 90 * k);
+    } else if (t < 0.62) {
+      const k = (t - 0.28) / 0.34;
+      r = Math.round(255 * (1 - k)); g = Math.round(212 + 30 * k); b = Math.round(36 + 219 * k);
+    } else {
+      const k = (t - 0.62) / 0.38;
+      r = Math.round(0 + 78 * k); g = Math.round(242 - 142 * k); b = Math.round(255);
+    }
+    return `rgba(${r},${g},${b},${alpha})`;
+  }
+
+  function sonarHeat(v) {
+    const t = Math.max(0, Math.min(1, v));
+    if (t < 0.33) return `rgb(${Math.round(5 + 15*t*3)},${Math.round(18 + 120*t*3)},${Math.round(36 + 150*t*3)})`;
+    if (t < 0.72) {
+      const k = (t - 0.33) / 0.39;
+      return `rgb(${Math.round(20 + 20*k)},${Math.round(138 + 112*k)},${Math.round(186 + 69*k)})`;
+    }
+    const k = (t - 0.72) / 0.28;
+    return `rgb(${Math.round(40 + 215*k)},${Math.round(250 - 65*k)},${Math.round(255 - 210*k)})`;
+  }
+
+  function fitCanvas(canvas) {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+    const rect = canvas.getBoundingClientRect();
+    const w = Math.max(10, Math.round(rect.width * dpr));
+    const h = Math.max(10, Math.round(rect.height * dpr));
+    if (canvas.width !== w || canvas.height !== h) {
+      canvas.width = w; canvas.height = h;
+    }
+    return { ctx: canvas.getContext('2d'), w: rect.width, h: rect.height, dpr };
+  }
+
+  // =========================================================================
+  // 8. 3D CANVAS RENDERER (Mesh + Point Cloud + Phone Beam)
+  // =========================================================================
+  const c3d = document.getElementById('canvas3d');
+  let dragging = false, lastX = 0, lastY = 0, pinchDist0 = 0;
+
+  c3d.addEventListener('pointerdown', e => {
+    dragging = true; lastX = e.clientX; lastY = e.clientY;
+    c3d.setPointerCapture(e.pointerId);
+  });
+  c3d.addEventListener('pointermove', e => {
+    if (!dragging) return;
+    const dx = e.clientX - lastX, dy = e.clientY - lastY;
+    lastX = e.clientX; lastY = e.clientY;
+    state.camYaw -= dx * 0.008;
+    state.camPitch = Math.max(-1.25, Math.min(1.25, state.camPitch + dy * 0.008));
+  });
+  c3d.addEventListener('pointerup', () => dragging = false);
+  c3d.addEventListener('wheel', e => {
+    e.preventDefault();
+    state.camDist = Math.max(1.4, Math.min(12, state.camDist + e.deltaY * 0.004));
+  }, { passive: false });
+  c3d.addEventListener('touchstart', e => {
+    if (e.touches.length === 2) {
+      pinchDist0 = Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
+      dragging = false;
+    }
+  }, { passive: true });
+  c3d.addEventListener('touchmove', e => {
+    if (e.touches.length === 2) {
+      const d = Math.hypot(e.touches[0].clientX - e.touches[1].clientX, e.touches[0].clientY - e.touches[1].clientY);
+      if (pinchDist0 > 0) state.camDist = Math.max(1.4, Math.min(12, state.camDist * (pinchDist0 / d)));
+      pinchDist0 = d;
+    }
+  }, { passive: true });
+
+  function makeProjector(w, h) {
+    const cy = Math.cos(state.camYaw), sy = Math.sin(state.camYaw);
+    const cp = Math.cos(state.camPitch), sp = Math.sin(state.camPitch);
+    const fov = Math.min(w, h) * 0.92;
+    const cx = w * 0.5, cyScreen = h * 0.54;
+    const camD = state.camDist;
+    // Target centered slightly ahead of phone
+    const tx = 0, ty = 1.0, tz = 0;
+    return (x, y, z) => {
+      const dx = x - tx, dy = y - ty, dz = z - tz;
+      // Rotate around Z (yaw)
+      const x1 = dx * cy - dy * sy;
+      const y1 = dx * sy + dy * cy;
+      const z1 = dz;
+      // Rotate around X (pitch) looking toward +Y
+      const yc = y1 * cp - z1 * sp;
+      const zc = y1 * sp + z1 * cp;
+      const depth = camD - yc;
+      if (depth < 0.25) return null;
+      const s = fov / depth;
+      return { sx: cx + x1 * s, sy: cyScreen - zc * s, depth, s };
+    };
+  }
+
+  function cellToXYZ(ai, ei, d) {
+    const az = (((ai + 0.5) / AZ_CELLS) * 360 - 180) * Math.PI / 180;
+    const el = (((ei + 0.5) / EL_CELLS) * 120 - 60) * Math.PI / 180;
+    const ce = Math.cos(el);
+    return [Math.sin(az) * ce * d, Math.cos(az) * ce * d, Math.sin(el) * d];
+  }
+
+  function draw3D() {
+    const { ctx, w, h, dpr } = fitCanvas(c3d);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+
+    const proj = makeProjector(w, h);
+
+    // Draw radial range floor rings (z = -0.35m)
+    const floorZ = -0.35;
+    ctx.lineWidth = 1;
+    for (let r = 1; r <= Math.ceil(cfg.maxRange); r++) {
+      ctx.beginPath();
+      let started = false;
+      for (let i = 0; i <= 48; i++) {
+        const a = (i / 48) * Math.PI * 2;
+        const p = proj(Math.sin(a) * r, Math.cos(a) * r, floorZ);
+        if (!p) { started = false; continue; }
+        if (!started) { ctx.moveTo(p.sx, p.sy); started = true; }
+        else ctx.lineTo(p.sx, p.sy);
+      }
+      ctx.strokeStyle = 'rgba(0, 229, 255, 0.14)';
+      ctx.stroke();
+      const lp = proj(0, r, floorZ);
+      if (lp) {
+        ctx.fillStyle = 'rgba(122,160,189,0.75)';
+        ctx.font = '10px monospace';
+        ctx.fillText(r + ' m', lp.sx + 4, lp.sy - 2);
+      }
+    }
+    // Cross axes
+    const axL = proj(-cfg.maxRange, 0, floorZ), axR = proj(cfg.maxRange, 0, floorZ);
+    const axB = proj(0, -1.5, floorZ), axF = proj(0, cfg.maxRange, floorZ);
+    ctx.strokeStyle = 'rgba(0,229,255,0.12)';
+    if (axL && axR) { ctx.beginPath(); ctx.moveTo(axL.sx, axL.sy); ctx.lineTo(axR.sx, axR.sy); ctx.stroke(); }
+    if (axB && axF) { ctx.beginPath(); ctx.moveTo(axB.sx, axB.sy); ctx.lineTo(axF.sx, axF.sy); ctx.stroke(); }
+
+    // Draw Surface Mesh (painter-sorted quads)
+    if (state.renderMode !== 2) {
+      const quads = [];
+      for (let ei = 0; ei < EL_CELLS - 1; ei++) {
+        for (let ai = 0; ai < AZ_CELLS; ai++) {
+          const aiNext = (ai + 1) % AZ_CELLS;
+          const c00 = state.grid[ei * AZ_CELLS + ai];
+          const c10 = state.grid[ei * AZ_CELLS + aiNext];
+          const c11 = state.grid[(ei + 1) * AZ_CELLS + aiNext];
+          const c01 = state.grid[(ei + 1) * AZ_CELLS + ai];
+          if (!c00 || !c10 || !c11 || !c01) continue;
+          // Skip discontinuity edges across doorways/objects
+          const dMin = Math.min(c00.dist, c10.dist, c11.dist, c01.dist);
+          const dMax = Math.max(c00.dist, c10.dist, c11.dist, c01.dist);
+          if (dMax - dMin > 0.72) continue;
+
+          const p00 = proj(...cellToXYZ(ai, ei, c00.dist));
+          const p10 = proj(...cellToXYZ(aiNext, ei, c10.dist));
+          const p11 = proj(...cellToXYZ(aiNext, ei + 1, c11.dist));
+          const p01 = proj(...cellToXYZ(ai, ei + 1, c01.dist));
+          if (!p00 || !p10 || !p11 || !p01) continue;
+          quads.push({
+            depth: (p00.depth + p10.depth + p11.depth + p01.depth) * 0.25,
+            dAvg: (c00.dist + c10.dist + c11.dist + c01.dist) * 0.25,
+            pts: [p00, p10, p11, p01],
+          });
+        }
+      }
+      quads.sort((a, b) => b.depth - a.depth);
+      for (const q of quads) {
+        ctx.beginPath();
+        ctx.moveTo(q.pts[0].sx, q.pts[0].sy);
+        ctx.lineTo(q.pts[1].sx, q.pts[1].sy);
+        ctx.lineTo(q.pts[2].sx, q.pts[2].sy);
+        ctx.lineTo(q.pts[3].sx, q.pts[3].sy);
+        ctx.closePath();
+        ctx.fillStyle = distColor(q.dAvg, 0.34);
+        ctx.fill();
+        ctx.strokeStyle = distColor(q.dAvg, 0.72);
+        ctx.lineWidth = 0.8;
+        ctx.stroke();
+      }
+    }
+
+    // Draw Point Cloud
+    if (state.renderMode !== 1 && state.points.length > 0) {
+      const projPts = [];
+      for (let i = 0; i < state.points.length; i++) {
+        const pt = state.points[i];
+        const p = proj(pt.x, pt.y, pt.z);
+        if (p) projPts.push({ p, d: pt.dist, str: pt.strength });
+      }
+      projPts.sort((a, b) => b.p.depth - a.p.depth);
+      for (const o of projPts) {
+        const rad = Math.max(1.5, Math.min(5.2, (o.p.s * 0.013) + Math.min(2, o.str * 0.12)));
+        ctx.beginPath();
+        ctx.arc(o.p.sx, o.p.sy, rad, 0, Math.PI * 2);
+        ctx.fillStyle = distColor(o.d, state.renderMode === 2 ? 0.92 : 0.78);
+        ctx.fill();
+      }
+    }
+
+    // Draw S26 Phone marker at origin + active acoustic ray beam
+    const origin = proj(0, 0, 0);
+    if (origin) {
+      const rayLen = state.lastPeaks.length ? Math.min(cfg.maxRange, state.lastPeaks[0].dist) : Math.min(cfg.maxRange, 2.2);
+      const endPt = proj(state.dirWorld[0] * rayLen, state.dirWorld[1] * rayLen, state.dirWorld[2] * rayLen);
+      if (endPt) {
+        const grad = ctx.createLinearGradient(origin.sx, origin.sy, endPt.sx, endPt.sy);
+        grad.addColorStop(0, 'rgba(0,229,255,0.9)');
+        grad.addColorStop(1, 'rgba(0,229,255,0.08)');
+        ctx.beginPath();
+        ctx.moveTo(origin.sx, origin.sy);
+        ctx.lineTo(endPt.sx, endPt.sy);
+        ctx.strokeStyle = grad;
+        ctx.lineWidth = 2.2;
+        ctx.stroke();
+
+        // Hit ping ring
+        if (state.lastPeaks.length) {
+          ctx.beginPath();
+          ctx.arc(endPt.sx, endPt.sy, 6, 0, Math.PI * 2);
+          ctx.strokeStyle = '#fff';
+          ctx.lineWidth = 1.6;
+          ctx.stroke();
+        }
+      }
+      ctx.beginPath();
+      ctx.arc(origin.sx, origin.sy, 5.5, 0, Math.PI * 2);
+      ctx.fillStyle = '#00e5ff';
+      ctx.fill();
+      ctx.strokeStyle = '#fff';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    }
+
+    if (state.points.length === 0 && state.mode === 'idle') {
+      ctx.fillStyle = 'rgba(200,230,255,0.72)';
+      ctx.font = '600 13px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('Tippe „Start“ für echtes Sonar oder „Demo“ für Vorschau', w / 2, h * 0.28);
+      ctx.font = '11px sans-serif';
+      ctx.fillStyle = 'rgba(122,160,189,0.85)';
+      ctx.fillText('Zum Drehen der 3D-Ansicht ziehen · Zoom per Pinch/Rad', w / 2, h * 0.28 + 20);
+      ctx.textAlign = 'left';
+    }
+  }
+
+  // =========================================================================
+  // 9. 2D SONAR RENDERER (Polar Cone Radar & Waterfall B-Scan)
+  // =========================================================================
+  const c2d = document.getElementById('canvas2d');
+
+  function draw2D() {
+    const { ctx, w, h, dpr } = fitCanvas(c2d);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+
+    if (state.mode2d === 'polar') {
+      const cx = w * 0.5, cy = h * 0.88;
+      const maxRpx = Math.min(w * 0.48, h * 0.82);
+
+      // Painted sonar sweeps with time decay
+      const now = performance.now();
+      for (const sw of state.polarSweeps) {
+        const age = (now - sw.t) / 14000;
+        if (age >= 1) continue;
+        const alpha = Math.max(0.08, (1 - age) * 0.85);
+        const angle = -Math.PI / 2 + sw.az;
+        const arcHalf = 0.085;
+        ctx.globalAlpha = alpha;
+        for (let i = 0; i < NUM_BINS; i += 2) {
+          const val = Math.max(sw.profile[i], sw.profile[Math.min(NUM_BINS - 1, i + 1)]);
+          if (val < 0.08) continue;
+          const r0 = (i / NUM_BINS) * maxRpx;
+          const r1 = ((i + 2) / NUM_BINS) * maxRpx + 1;
+          ctx.beginPath();
+          ctx.arc(cx, cy, (r0 + r1) * 0.5, angle - arcHalf, angle + arcHalf);
+          ctx.lineWidth = Math.max(1.5, r1 - r0 + 0.8);
+          ctx.strokeStyle = sonarHeat(val);
+          ctx.stroke();
+        }
+      }
+      ctx.globalAlpha = 1;
+
+      // Range arcs & spokes
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = 'rgba(0, 229, 255, 0.22)';
+      ctx.font = '10.5px monospace';
+      ctx.fillStyle = 'rgba(160, 215, 245, 0.85)';
+      const step = cfg.maxRange <= 2.5 ? 0.5 : 1.0;
+      for (let d = step; d <= cfg.maxRange + 0.01; d += step) {
+        const r = (d / cfg.maxRange) * maxRpx;
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, -Math.PI, 0);
+        ctx.stroke();
+        ctx.fillText(d.toFixed(1) + ' m', cx + 4, cy - r + 12);
+      }
+      for (let deg = -90; deg <= 90; deg += 30) {
+        const a = -Math.PI / 2 + (deg * Math.PI / 180);
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.lineTo(cx + Math.cos(a) * maxRpx, cy + Math.sin(a) * maxRpx);
+        ctx.stroke();
+      }
+      // Active beam needle
+      const curA = -Math.PI / 2 + state.azRad;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(cx + Math.cos(curA) * maxRpx, cy + Math.sin(curA) * maxRpx);
+      ctx.strokeStyle = 'rgba(16,249,129,0.9)';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    } else {
+      // Waterfall B-Scan: X = Distance, Y = Time (newest at top)
+      const padL = 36, padB = 26, padT = 36, padR = 12;
+      const pw = Math.max(10, w - padL - padR);
+      const ph = Math.max(10, h - padT - padB);
+      const rows = state.waterfall.length;
+      const rowH = ph / WATERFALL_ROWS;
+
+      for (let r = 0; r < rows; r++) {
+        const prof = state.waterfall[r];
+        const y = padT + r * rowH;
+        for (let b = 0; b < NUM_BINS; b++) {
+          const v = prof[b];
+          if (v < 0.05) continue;
+          const x = padL + (b / NUM_BINS) * pw;
+          ctx.fillStyle = sonarHeat(v);
+          ctx.fillRect(x, y, pw / NUM_BINS + 0.8, rowH + 0.8);
+        }
+      }
+      // Grid & Labels
+      ctx.strokeStyle = 'rgba(0,229,255,0.22)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(padL, padT, pw, ph);
+      ctx.font = '10.5px monospace';
+      ctx.fillStyle = '#9ac8e8';
+      const step = cfg.maxRange <= 2.5 ? 0.5 : 1.0;
+      for (let d = 0; d <= cfg.maxRange + 0.01; d += step) {
+        const x = padL + (d / cfg.maxRange) * pw;
+        ctx.beginPath(); ctx.moveTo(x, padT); ctx.lineTo(x, padT + ph); ctx.stroke();
+        ctx.fillText(d.toFixed(1) + 'm', x - 10, padT + ph + 15);
+      }
+      ctx.fillText('NEU', 6, padT + 10);
+      ctx.fillText('ALT', 6, padT + ph - 4);
+    }
+  }
+
+  // =========================================================================
+  // 10. ECHO OSCILLOSCOPE RENDERER (Matched-Filter Profile)
+  // =========================================================================
+  const cScope = document.getElementById('canvasScope');
+
+  function drawScope() {
+    const { ctx, w, h, dpr } = fitCanvas(cScope);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+
+    const padL = 42, padR = 14, padT = 48, padB = 34;
+    const pw = Math.max(10, w - padL - padR);
+    const ph = Math.max(10, h - padT - padB);
+
+    // Deadzone shade
+    const dzX = padL + (Math.min(cfg.maxRange, cfg.minRange) / cfg.maxRange) * pw;
+    ctx.fillStyle = 'rgba(255, 77, 109, 0.10)';
+    ctx.fillRect(padL, padT, dzX - padL, ph);
+
+    // Grid
+    ctx.strokeStyle = 'rgba(0,229,255,0.16)';
+    ctx.lineWidth = 1;
+    ctx.font = '10px monospace';
+    ctx.fillStyle = '#7aa0bd';
+    const dStep = cfg.maxRange <= 2.5 ? 0.5 : 1.0;
+    for (let d = 0; d <= cfg.maxRange + 0.01; d += dStep) {
+      const x = padL + (d / cfg.maxRange) * pw;
+      ctx.beginPath(); ctx.moveTo(x, padT); ctx.lineTo(x, padT + ph); ctx.stroke();
+      ctx.fillText(d.toFixed(1) + ' m', x - 12, padT + ph + 16);
+    }
+    for (let g = 0; g <= 4; g++) {
+      const y = padT + (g / 4) * ph;
+      ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(padL + pw, y); ctx.stroke();
+    }
+
+    // Dynamic vertical scaling
+    let maxVal = 0.05;
+    for (let i = 0; i < NUM_BINS; i++) {
+      if (state.cleanProfile[i] > maxVal) maxVal = state.cleanProfile[i];
+      if (state.rawProfile[i] > maxVal) maxVal = state.rawProfile[i];
+    }
+    if (state.baseline) {
+      for (let i = 0; i < NUM_BINS; i++) if (state.baseline[i] > maxVal) maxVal = state.baseline[i];
+    }
+    const yOf = v => padT + ph - Math.min(1, v / maxVal) * ph;
+
+    // Raw profile (cyan subtle)
+    ctx.beginPath();
+    for (let i = 0; i < NUM_BINS; i++) {
+      const x = padL + ((i + 0.5) / NUM_BINS) * pw;
+      const y = yOf(state.rawProfile[i]);
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.strokeStyle = 'rgba(0, 229, 255, 0.35)';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+
+    // Baseline curve (dashed amber)
+    if (state.baseline) {
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      for (let i = 0; i < NUM_BINS; i++) {
+        const x = padL + ((i + 0.5) / NUM_BINS) * pw;
+        const y = yOf(state.baseline[i]);
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.strokeStyle = 'rgba(255, 179, 0, 0.78)';
+      ctx.lineWidth = 1.3;
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    // Clean TVG profile (bold bright green/cyan)
+    ctx.beginPath();
+    ctx.moveTo(padL, padT + ph);
+    for (let i = 0; i < NUM_BINS; i++) {
+      const x = padL + ((i + 0.5) / NUM_BINS) * pw;
+      const y = yOf(state.cleanProfile[i]);
+      ctx.lineTo(x, y);
+    }
+    ctx.lineTo(padL + pw, padT + ph);
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(16, 249, 129, 0.16)';
+    ctx.fill();
+
+    ctx.beginPath();
+    for (let i = 0; i < NUM_BINS; i++) {
+      const x = padL + ((i + 0.5) / NUM_BINS) * pw;
+      const y = yOf(state.cleanProfile[i]);
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.strokeStyle = '#10f981';
+    ctx.lineWidth = 2.0;
+    ctx.stroke();
+
+    // Mark detected peaks
+    for (const p of state.lastPeaks) {
+      const x = padL + (p.dist / cfg.maxRange) * pw;
+      const y = yOf(p.amp);
+      ctx.beginPath();
+      ctx.arc(x, y, 4.5, 0, Math.PI * 2);
+      ctx.fillStyle = '#ffb300';
+      ctx.fill();
+      ctx.fillStyle = '#ffe082';
+      ctx.font = 'bold 11px monospace';
+      ctx.fillText(p.dist.toFixed(2) + ' m', x - 18, Math.max(padT + 12, y - 9));
+    }
+
+    // Legend
+    ctx.font = '10px sans-serif';
+    ctx.fillStyle = 'rgba(255,77,109,0.9)'; ctx.fillText('Blindzone', padL + 4, padT + 12);
+    ctx.fillStyle = 'rgba(0,229,255,0.8)';  ctx.fillText('— Roh', w - 190, padT + 12);
+    ctx.fillStyle = '#ffb300';              ctx.fillText('-- Basis', w - 142, padT + 12);
+    ctx.fillStyle = '#10f981';              ctx.fillText('— Echo (TVG)', w - 90, padT + 12);
+  }
+
+  // Main render loop
+  function renderLoop() {
+    if (state.activeTab === 'view3d') draw3D();
+    else if (state.activeTab === 'view2d') draw2D();
+    else if (state.activeTab === 'viewScope') drawScope();
+    requestAnimationFrame(renderLoop);
+  }
+
+  // =========================================================================
+  // 11. EXPORTS (.OBJ, .PLY, .JSON Lab Data)
+  // =========================================================================
+  function downloadText(filename, text, mime = 'text/plain') {
+    const blob = new Blob([text], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = filename;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function exportOBJ() {
+    if (state.cellCount < 4) { showToast('Erst etwas Fläche scannen!'); return; }
+    let lines = ['# S26 Echolot 3D Surface Mesh', '# Einheiten: Meter'];
+    const vIdx = new Int32Array(AZ_CELLS * EL_CELLS);
+    let count = 0;
+    for (let ei = 0; ei < EL_CELLS; ei++) {
+      for (let ai = 0; ai < AZ_CELLS; ai++) {
+        const c = state.grid[ei * AZ_CELLS + ai];
+        if (!c) continue;
+        const [x, y, z] = cellToXYZ(ai, ei, c.dist);
+        lines.push(`v ${x.toFixed(4)} ${y.toFixed(4)} ${z.toFixed(4)}`);
+        vIdx[ei * AZ_CELLS + ai] = ++count;
+      }
+    }
+    let faces = 0;
+    for (let ei = 0; ei < EL_CELLS - 1; ei++) {
+      for (let ai = 0; ai < AZ_CELLS; ai++) {
+        const aiN = (ai + 1) % AZ_CELLS;
+        const a = vIdx[ei * AZ_CELLS + ai], b = vIdx[ei * AZ_CELLS + aiN];
+        const c = vIdx[(ei + 1) * AZ_CELLS + aiN], d = vIdx[(ei + 1) * AZ_CELLS + ai];
+        if (!a || !b || !c || !d) continue;
+        const ds = [
+          state.grid[ei * AZ_CELLS + ai].dist,
+          state.grid[ei * AZ_CELLS + aiN].dist,
+          state.grid[(ei + 1) * AZ_CELLS + aiN].dist,
+          state.grid[(ei + 1) * AZ_CELLS + ai].dist,
+        ];
+        if (Math.max(...ds) - Math.min(...ds) > 0.72) continue;
+        lines.push(`f ${a} ${b} ${c} ${d}`);
+        faces++;
+      }
+    }
+    downloadText('s26-echolot-mesh.obj', lines.join('\n'));
+    showToast(`OBJ exportiert (${count} Vertices, ${faces} Faces)`);
+  }
+
+  function exportPLY() {
+    if (!state.points.length) { showToast('Keine 3D-Punkte vorhanden!'); return; }
+    const header = [
+      'ply', 'format ascii 1.0',
+      `element vertex ${state.points.length}`,
+      'property float x', 'property float y', 'property float z',
+      'property uchar red', 'property uchar green', 'property uchar blue',
+      'end_header',
+    ];
+    for (const p of state.points) {
+      const m = distColor(p.dist, 1).match(/\d+/g);
+      header.push(`${p.x.toFixed(4)} ${p.y.toFixed(4)} ${p.z.toFixed(4)} ${m[0]} ${m[1]} ${m[2]}`);
+    }
+    downloadText('s26-echolot-points.ply', header.join('\n'));
+    showToast(`PLY exportiert (${state.points.length} Punkte)`);
+  }
+
+  function exportLabJSON() {
+    const payload = {
+      timestamp: new Date().toISOString(),
+      userAgent: navigator.userAgent,
+      mode: state.mode,
+      audio: {
+        sampleRate: state.sampleRate,
+        micChannels: state.micChannels,
+        pipeline: state.pipelineType,
+        directSNRdb: Number(state.directSNRdb.toFixed(2)),
+        directAmp: Number(state.directAmp.toFixed(5)),
+        noiseMed: Number(state.noiseMed.toFixed(6)),
+      },
+      config: { ...cfg, speedOfSound: Number(speedOfSound().toFixed(2)) },
+      orientation: {
+        imuAvailable: state.imuAvailable,
+        alpha: state.imuAlpha, beta: state.imuBeta, gamma: state.imuGamma,
+        azDeg: Number((state.azRad * 180 / Math.PI).toFixed(1)),
+        elDeg: Number((state.elRad * 180 / Math.PI).toFixed(1)),
+      },
+      lastPeaks: state.lastPeaks,
+      rawProfile: Array.from(state.rawProfile, v => Number(v.toFixed(6))),
+      cleanProfile: Array.from(state.cleanProfile, v => Number(v.toFixed(6))),
+      baseline: state.baseline ? Array.from(state.baseline, v => Number(v.toFixed(6))) : null,
+      stats: { pings: state.pings, points: state.points.length, gridCells: state.cellCount },
+    };
+    downloadText('s26-echolot-labdata.json', JSON.stringify(payload, null, 2), 'application/json');
+    showToast('Lab-Daten (.JSON) exportiert');
+  }
+
+  // =========================================================================
+  // 12. UI WIRING & HELPERS
+  // =========================================================================
+  let toastTimer = null;
+  function showToast(msg) {
+    const el = document.getElementById('toast');
+    el.textContent = msg;
+    el.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove('show'), 2600);
+  }
+
+  function updateUIState() {
+    const dot = document.getElementById('statusDot');
+    const sub = document.getElementById('statusSub');
+    const btnStart = document.getElementById('btnStart');
+    const btnSim = document.getElementById('btnSim');
+    dot.className = 'dot';
+    if (state.mode === 'live') {
+      dot.classList.add('live');
+      sub.textContent = `LIVE · ${state.sampleRate} Hz · ${cfg.f0 / 1000}–${cfg.f1 / 1000} kHz`;
+      btnStart.textContent = 'Stopp';
+      btnStart.className = 'danger';
+      btnSim.textContent = 'Demo';
+    } else if (state.mode === 'sim') {
+      dot.classList.add('sim');
+      sub.textContent = 'SIMULATION (virtueller Testraum)';
+      btnStart.textContent = 'Start';
+      btnStart.className = 'primary';
+      btnSim.textContent = 'Stopp';
+    } else {
+      sub.textContent = 'Bereit · Mikrofon & Lautsprecher';
+      btnStart.textContent = 'Start';
+      btnStart.className = 'primary';
+      btnSim.textContent = 'Demo';
+    }
+  }
+
+  function updateHUD() {
+    const primaryDist = state.lastPeaks.length ? state.lastPeaks[0].dist.toFixed(2) + ' m' : '—';
+    document.getElementById('hud3dLeft').innerHTML =
+      `Echo: <strong>${primaryDist}</strong><br>Punkte: <strong id="statPts">${state.points.length}</strong> · Zellen: <strong id="statCells">${state.cellCount}</strong>`;
+    const lockEl = document.getElementById('hud3dRight');
+    if (state.mode === 'sim') {
+      lockEl.textContent = 'SIMULATION'; lockEl.className = 'pill lock-wait';
+    } else if (state.locked) {
+      lockEl.textContent = `LOCK · ${state.directSNRdb.toFixed(0)} dB`; lockEl.className = 'pill lock-ok';
+    } else {
+      lockEl.textContent = state.mode === 'live' ? 'SUCHE CHIRP' : 'STOPP'; lockEl.className = 'pill lock-wait';
+    }
+    document.getElementById('statAz').textContent = Math.round(state.azRad * 180 / Math.PI) + '°';
+    document.getElementById('statPeak2d').textContent = primaryDist;
+    document.getElementById('statSNR').textContent = state.directSNRdb > 0 ? state.directSNRdb.toFixed(1) + ' dB' : '—';
+    document.getElementById('statPeaks').textContent = state.lastPeaks.length
+      ? state.lastPeaks.map(p => p.dist.toFixed(2) + 'm').join(', ') : '—';
+    document.getElementById('dSNR').textContent = state.directSNRdb > 0 ? state.directSNRdb.toFixed(1) + ' dB' : '—';
+    document.getElementById('dPings').textContent = String(state.pings);
+  }
+
+  function updateDiagnostics() {
+    const c = speedOfSound();
+    const bw = Math.max(500, cfg.f1 - cfg.f0);
+    document.getElementById('dRate').textContent = state.mode === 'idle' ? '—' : state.sampleRate + ' Hz';
+    document.getElementById('dCh').textContent = state.micChannels ? `${state.micChannels} (${state.micChannels >= 2 ? 'Stereo!' : 'Mono'})` : '—';
+    document.getElementById('dC').textContent = c.toFixed(1) + ' m/s';
+    document.getElementById('dRes').textContent = ((c / (2 * bw)) * 100).toFixed(1) + ' cm';
+    document.getElementById('dPipe').textContent = state.pipelineType;
+  }
+
+  function syncUIFromCfg() {
+    document.getElementById('rF0').value = cfg.f0;
+    document.getElementById('rF1').value = cfg.f1;
+    document.getElementById('vF0').textContent = (cfg.f0 / 1000).toFixed(1) + ' kHz';
+    document.getElementById('vF1').textContent = (cfg.f1 / 1000).toFixed(1) + ' kHz';
+    document.getElementById('rDur').value = cfg.chirpMs;
+    document.getElementById('vDur').textContent = cfg.chirpMs + ' ms';
+    document.getElementById('rInt').value = cfg.pingMs;
+    document.getElementById('vInt').textContent = cfg.pingMs + ' ms';
+    document.getElementById('rVol').value = Math.round(cfg.volume * 100);
+    document.getElementById('vVol').textContent = Math.round(cfg.volume * 100) + ' %';
+    document.getElementById('rMinR').value = cfg.minRange;
+    document.getElementById('vMinR').textContent = cfg.minRange.toFixed(2) + ' m';
+    document.getElementById('rMaxR').value = cfg.maxRange;
+    document.getElementById('vMaxR').textContent = cfg.maxRange.toFixed(1) + ' m';
+    document.getElementById('rTVG').value = cfg.tvgExp;
+    document.getElementById('vTVG').textContent = cfg.tvgExp.toFixed(2);
+    document.getElementById('rThr').value = cfg.threshold;
+    document.getElementById('vThr').textContent = cfg.threshold.toFixed(1) + '×';
+    document.getElementById('rSub').value = cfg.subFactor;
+    document.getElementById('vSub').textContent = cfg.subFactor.toFixed(2);
+    document.getElementById('rD0').value = (cfg.d0 * 100).toFixed(1);
+    document.getElementById('vD0').textContent = (cfg.d0 * 100).toFixed(1) + ' cm';
+    document.getElementById('rTemp').value = cfg.tempC;
+    document.getElementById('vTemp').textContent = cfg.tempC + ' °C';
+    updateDiagnostics();
+  }
+
+  function startBaselineCalib() {
+    if (state.mode === 'idle') { showToast('Starte erst das Echolot!'); return; }
+    state.calibAccum = null;
+    state.calibCount = 0;
+    state.calibRemaining = 6;
+    showToast('Handy frei in den Raum halten – kalibriere Basis (6×)...');
+  }
+
+  function armOnePointCalib(targetM) {
+    if (state.mode === 'idle') { showToast('Starte erst das Echolot!'); return; }
+    state.pendingRefDist = targetM;
+    state.pendingRefCount = 0;
+    state.pendingRefSum = 0;
+    showToast(`Halte S26 exakt ${Math.round(targetM * 100)} cm vor eine glatte Wand (4 Pings)...`);
+  }
+
+  function clearMap() {
+    state.grid.fill(null);
+    state.points = [];
+    state.cellCount = 0;
+    state.polarSweeps = [];
+    state.waterfall = [];
+    updateHUD();
+    showToast('Karte geleert');
+  }
+
+  // Event bindings
+  document.getElementById('btnStart').onclick = () => state.mode === 'live' ? stopAll() : startLive();
+  document.getElementById('btnSim').onclick = () => state.mode === 'sim' ? stopAll() : startSim();
+
+  document.querySelectorAll('nav button').forEach(btn => {
+    btn.onclick = () => {
+      document.querySelectorAll('nav button').forEach(b => b.classList.remove('active'));
+      document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
+      btn.classList.add('active');
+      state.activeTab = btn.dataset.tab;
+      document.getElementById(state.activeTab).classList.add('active');
+    };
+  });
+
+  document.getElementById('btnZeroYaw').onclick = zeroYaw;
+  document.getElementById('btnCalib3d').onclick = startBaselineCalib;
+  document.getElementById('btnCalib2d').onclick = startBaselineCalib;
+  document.getElementById('btnCalibScope').onclick = startBaselineCalib;
+  document.getElementById('btnClearBase').onclick = () => { invalidateBaseline(); showToast('Basis gelöscht'); };
+  document.getElementById('btnClear3d').onclick = clearMap;
+  document.getElementById('btnClear2d').onclick = clearMap;
+  document.getElementById('btnOnePt50').onclick = () => armOnePointCalib(0.50);
+  document.getElementById('btnRef50').onclick = () => armOnePointCalib(0.50);
+  document.getElementById('btnRef100').onclick = () => armOnePointCalib(1.00);
+
+  document.getElementById('btnToggleIMU').onclick = function() {
+    state.useIMU = !state.useIMU;
+    this.textContent = 'IMU: ' + (state.useIMU ? 'AN' : 'AUS');
+    this.classList.toggle('active-pill', state.useIMU);
+  };
+  document.getElementById('btnAutoSweep').onclick = function() {
+    state.autoSweep = !state.autoSweep;
+    this.classList.toggle('active-pill', state.autoSweep);
+    showToast(state.autoSweep ? 'Auto-Schwenk aktiv' : 'Auto-Schwenk aus');
+  };
+  document.getElementById('btnRenderMode').onclick = function() {
+    state.renderMode = (state.renderMode + 1) % 3;
+    this.textContent = ['Mesh+Pkt', 'Nur Mesh', 'Nur Pkt'][state.renderMode];
+  };
+  document.getElementById('btnModePolar').onclick = function() {
+    state.mode2d = 'polar';
+    this.classList.add('active-pill');
+    document.getElementById('btnModeWaterfall').classList.remove('active-pill');
+    document.getElementById('stat2dMode').textContent = 'Polar-Radar';
+  };
+  document.getElementById('btnModeWaterfall').onclick = function() {
+    state.mode2d = 'waterfall';
+    this.classList.add('active-pill');
+    document.getElementById('btnModePolar').classList.remove('active-pill');
+    document.getElementById('stat2dMode').textContent = 'B-Scan (Zeit)';
+  };
+
+  document.getElementById('btnExpOBJ').onclick = exportOBJ;
+  document.getElementById('btnExpPLY').onclick = exportPLY;
+  document.getElementById('btnExpJSON').onclick = exportLabJSON;
+
+  document.getElementById('selPreset').onchange = e => {
+    const p = PRESETS[e.target.value];
+    if (!p) return;
+    cfg.f0 = p.f0; cfg.f1 = p.f1; cfg.chirpMs = p.dur;
+    invalidateBaseline(); buildChirpTemplate(); syncUIFromCfg(); updateUIState();
+  };
+  const bindRange = (id, fn) => document.getElementById(id).oninput = e => { fn(parseFloat(e.target.value)); syncUIFromCfg(); };
+  bindRange('rF0', v => { cfg.f0 = v; if (cfg.f0 >= cfg.f1 - 1000) cfg.f1 = Math.min(22500, cfg.f0 + 1000); invalidateBaseline(); buildChirpTemplate(); });
+  bindRange('rF1', v => { cfg.f1 = v; if (cfg.f1 <= cfg.f0 + 1000) cfg.f0 = Math.max(4000, cfg.f1 - 1000); invalidateBaseline(); buildChirpTemplate(); });
+  bindRange('rDur', v => { cfg.chirpMs = v; invalidateBaseline(); buildChirpTemplate(); });
+  bindRange('rInt', v => {
+    cfg.pingMs = v;
+    if (state.mode === 'live') { clearInterval(state.pingTimer); state.pingTimer = setInterval(fireChirp, cfg.pingMs); }
+  });
+  bindRange('rVol', v => {
+    cfg.volume = v / 100;
+    if (state.txGain) state.txGain.gain.value = cfg.volume;
+    invalidateBaseline();
+  });
+  bindRange('rMinR', v => cfg.minRange = v);
+  bindRange('rMaxR', v => cfg.maxRange = v);
+  bindRange('rTVG', v => cfg.tvgExp = v);
+  bindRange('rThr', v => cfg.threshold = v);
+  bindRange('rSub', v => cfg.subFactor = v);
+  bindRange('rD0', v => cfg.d0 = v / 100);
+  bindRange('rTemp', v => cfg.tempC = v);
+
+  document.getElementById('selCh').onchange = e => { cfg.speakerChannel = e.target.value; invalidateBaseline(); };
+  document.getElementById('selAxis').onchange = e => { cfg.axis = e.target.value; zeroYaw(); };
+
+  // Init
+  if (!window.isSecureContext) document.getElementById('secureWarn').style.display = 'block';
+  syncUIFromCfg();
+  buildChirpTemplate();
+  requestAnimationFrame(renderLoop);
+})();
+</script>
+</body>
+</html>
